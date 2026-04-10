@@ -1,0 +1,242 @@
+@page "/seguridad/config-sesion"
+@inject IConfigSesionRepository ConfigRepo
+@inject ISesionActivaRepository SesionRepo
+@inject SessionContext Session
+
+<PageTitle>Configuración de Sesiones — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">⚙️ Configuración de Sesiones</div>
+        <div class="page-subtitle">Timeout de inactividad y límite de pestañas por rol</div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<!-- ── Sesiones activas ahora mismo ──────────────────────────────────────── -->
+<div class="card" style="margin-bottom:24px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+        <div style="font-weight:700;font-size:15px">👥 Sesiones activas ahora</div>
+        <button class="btn btn-secondary" style="font-size:12px" @onclick="CargarSesiones">↻ Refrescar</button>
+    </div>
+
+    @if (_sesiones.Count == 0)
+    {
+        <div style="color:var(--text-muted);font-size:13px;text-align:center;padding:16px">
+            No hay sesiones activas en este momento.
+        </div>
+    }
+    else
+    {
+        <table style="width:100%;border-collapse:collapse;font-size:13px">
+            <thead>
+                <tr style="background:#1e3a5f;color:#fff">
+                    <th style="padding:10px 12px;text-align:left;font-weight:600">Usuario</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600">Rol</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600">IP</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600">Inicio</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600">Última actividad</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600">Inactividad</th>
+                    <th style="padding:10px 12px"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _sesiones)
+                {
+                    var rowBg = s.MinutosInactivo > 20 ? "rgba(245,158,11,0.08)" : "#111F35";
+                    <tr style="background:@rowBg;border-bottom:1px solid #1A2F50;color:#E2EEFF">
+                        <td style="padding:10px 12px;font-weight:600;color:#E2EEFF">@s.NombreUsuario</td>
+                        <td style="padding:10px 12px">
+                            <span style="background:#3b82f6;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px">
+                                @s.RolNombre
+                            </span>
+                        </td>
+                        <td style="padding:10px 12px;color:#6B8AAB;font-size:12px">@(s.IP ?? "—")</td>
+                        <td style="padding:10px 12px;color:#E2EEFF;font-size:12px">@s.FechaInicio.ToString("HH:mm dd/MM")</td>
+                        <td style="padding:10px 12px;color:#E2EEFF;font-size:12px">@s.UltimaActividad.ToString("HH:mm:ss")</td>
+                        <td style="padding:10px 12px">
+                            <span style="font-weight:700;color:@(s.MinutosInactivo > 20 ? "#d97706" : "#059669")">
+                                @s.MinutosInactivo min
+                            </span>
+                        </td>
+                        <td style="padding:10px 12px">
+                            @if (s.UsuarioId != Session.UsuarioId)
+                            {
+                                <button class="btn btn-sm"
+                                        style="background:#ef4444;color:white;font-size:11px;padding:3px 10px;border:none;border-radius:4px;cursor:pointer"
+                                        @onclick="() => InvalidarSesion(s.Id)">
+                                    Cerrar
+                                </button>
+                            }
+                            else
+                            {
+                                <span style="font-size:11px;color:#6B8AAB;font-style:italic">Tú</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<!-- ── Configuración por rol ─────────────────────────────────────────────── -->
+<div class="card">
+    <div style="font-weight:700;font-size:15px;margin-bottom:16px">🔧 Configuración por rol</div>
+
+    @if (_configs.Count == 0)
+    {
+        <div style="color:var(--text-muted)">Cargando configuraciones...</div>
+    }
+    else
+    {
+        <table style="width:100%;border-collapse:collapse;font-size:13px">
+            <thead>
+                <tr style="background:#1e3a5f;color:#fff">
+                    <th style="padding:10px 12px;text-align:left;font-weight:600;width:160px">Rol</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600" title="Minutos sin actividad antes de cerrar sesión">⏱ Timeout (min)</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600" title="Minutos antes del timeout en que se muestra el aviso">🔔 Aviso (min antes)</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600" title="Cuántas pestañas del navegador puede abrir simultáneamente">🗖 Máx. pestañas</th>
+                    <th style="padding:10px 12px;text-align:left;font-weight:600" title="Permite al mismo usuario iniciar sesión en dos PCs distintas">🖥 Multi-dispositivo</th>
+                    <th style="padding:10px 12px;width:80px"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var c in _configs)
+                {
+                    var cfg = c;
+                    var rowBg2 = _editando == cfg.RolId ? "#1A2F50" : "#111F35";
+                    <tr style="background:@rowBg2;border-bottom:1px solid #1A2F50;color:#E2EEFF">
+                        <td style="padding:10px 12px;color:#E2EEFF">
+                            <strong style="color:#E2EEFF">@cfg.RolNombre</strong>
+                            @if (cfg.EsRolSistema)
+                            {
+                                <br/><span class="badge badge-warning" style="font-size:10px">SISTEMA</span>
+                            }
+                        </td>
+                        <td>
+                            @if (_editando == cfg.RolId)
+                            {
+                                <input type="number" class="form-control" style="width:80px"
+                                       min="5" max="480" @bind="cfg.TiempoInactividadMin" />
+                            }
+                            else
+                            {
+                                <span style="font-weight:600">@cfg.TiempoInactividadMin</span>
+                                <span style="color:#6B8AAB;font-size:11px"> min</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;color:#E2EEFF">
+                            @if (_editando == cfg.RolId)
+                            {
+                                <input type="number" class="form-control" style="width:70px"
+                                       min="1" max="10" @bind="cfg.MinutosAvisoExpiracion" />
+                            }
+                            else
+                            {
+                                <span style="color:#E2EEFF">@cfg.MinutosAvisoExpiracion min</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;color:#E2EEFF">
+                            @if (_editando == cfg.RolId)
+                            {
+                                <input type="number" class="form-control" style="width:70px"
+                                       min="1" max="10" @bind="cfg.MaxSesionesPorUsuario" />
+                            }
+                            else
+                            {
+                                <span style="font-weight:600;color:#E2EEFF">@cfg.MaxSesionesPorUsuario</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (_editando == cfg.RolId)
+                            {
+                                <input type="checkbox" @bind="cfg.PermitirMultiplesDispositivos" />
+                            }
+                            else
+                            {
+                                @if (cfg.PermitirMultiplesDispositivos)
+                                { <span style="color:#059669;font-weight:700">✓ Sí</span> }
+                                else
+                                { <span style="color:#dc2626;font-weight:600">✗ No</span> }
+                            }
+                        </td>
+                        <td style="padding:10px 12px">
+                            @if (_editando == cfg.RolId)
+                            {
+                                <div style="display:flex;gap:4px">
+                                    <button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 10px"
+                                            @onclick="() => GuardarConfig(cfg)">✓ Guardar</button>
+                                    <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px"
+                                            @onclick="() => _editando = null">✗</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px"
+                                        @onclick="() => _editando = cfg.RolId">✏ Editar</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div style="margin-top:12px;font-size:11px;color:#6B8AAB">
+            💡 <strong>Timeout:</strong> minutos de inactividad total antes de cerrar sesión (mín. 5).
+            &nbsp;|&nbsp; <strong>Aviso:</strong> minutos antes del timeout en que aparece el mensaje de advertencia.
+            &nbsp;|&nbsp; <strong>Máx. pestañas:</strong> número de pestañas simultáneas en el mismo navegador.
+        </div>
+    }
+</div>
+
+@code {
+    private List<ConfiguracionSesion> _configs  = new();
+    private List<SesionActiva>        _sesiones = new();
+    private int?   _editando;
+    private string _msg   = "";
+    private bool   _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(CargarConfigs(), CargarSesiones());
+    }
+
+    private async Task CargarConfigs()
+    {
+        _configs = await ConfigRepo.GetAllAsync();
+    }
+
+    private async Task CargarSesiones()
+    {
+        _sesiones = await SesionRepo.GetActivasAsync();
+    }
+
+    private async Task GuardarConfig(ConfiguracionSesion cfg)
+    {
+        try
+        {
+            await ConfigRepo.UpdateAsync(cfg, Session.UsuarioId);
+            _editando = null;
+            _msg   = $"Configuración del rol «{cfg.RolNombre}» guardada.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg   = ex.Message;
+            _error = true;
+        }
+    }
+
+    private async Task InvalidarSesion(Guid sessionId)
+    {
+        await SesionRepo.InvalidarAsync(sessionId);
+        await CargarSesiones();
+        _msg   = "Sesión cerrada correctamente.";
+        _error = false;
+    }
+}

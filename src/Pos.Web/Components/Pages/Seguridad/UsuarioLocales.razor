@@ -1,0 +1,329 @@
+@page "/seguridad/usuario-locales"
+@inject UsuarioLocalService UsuarioLocalSvc
+@inject UsuarioService UsuarioSvc
+@inject SucursalService SucursalSvc
+@inject BodegaService BodegaSvc
+@inject TerminalPOSService TerminalSvc
+
+<PageTitle>Locales de Usuario</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">🏪 Locales de Usuario</div>
+        <div class="page-subtitle">Asignación de sucursal, bodega y terminal por cajero</div>
+    </div>
+    <button class="btn btn-primary" @onclick="AbrirNuevo">+ Asignar usuario</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (!string.IsNullOrEmpty(_ok))
+{
+    <div class="alert alert-success">@_ok</div>
+}
+
+<div class="card" style="padding:0;overflow:hidden">
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Usuario</th>
+                    <th>Nombre</th>
+                    <th>Rol</th>
+                    <th>Sucursal</th>
+                    <th>Bodega</th>
+                    <th>Terminal</th>
+                    <th style="text-align:center">Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var ul in _lista)
+                {
+                    <tr>
+                        <td style="font-weight:600">@ul.UsuarioNombre</td>
+                        <td class="text-muted">@ul.NombreCompleto</td>
+                        <td><span class="badge badge-success" style="font-size:11px">@ul.RolNombre</span></td>
+                        <td>
+                            @if (ul.TieneSucursalFija)
+                            { <span class="badge badge-success">@ul.SucursalNombre</span> }
+                            else
+                            { <span class="text-muted" style="font-size:12px">Todas</span> }
+                        </td>
+                        <td>
+                            @if (ul.TieneBodegaFija)
+                            { <span class="badge badge-success">@ul.BodegaNombre</span> }
+                            else
+                            { <span class="text-muted" style="font-size:12px">Todas</span> }
+                        </td>
+                        <td>
+                            @if (ul.TieneTerminalFija)
+                            { <span class="badge badge-success">@ul.TerminalNombre</span> }
+                            else
+                            { <span class="text-muted" style="font-size:12px">Todas</span> }
+                        </td>
+                        <td style="text-align:center;display:flex;gap:4px;justify-content:center">
+                            <button class="btn btn-secondary btn-sm" @onclick="() => AbrirEditar(ul)">✏</button>
+                            <button class="btn btn-danger btn-sm" @onclick="() => ConfirmarEliminar(ul)">🗑</button>
+                        </td>
+                    </tr>
+                }
+                @if (!_lista.Any() && !_cargando)
+                {
+                    <tr>
+                        <td colspan="7" style="text-align:center;padding:32px;color:var(--text-muted)">
+                            No hay locales configurados. Haga clic en "Asignar usuario" para comenzar.
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_cargando)
+    {
+        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+    }
+</div>
+
+<!-- Info -->
+<div class="card" style="padding:14px;margin-top:16px;font-size:13px;color:var(--text-muted)">
+    <strong style="color:var(--text)">ℹ️ Cómo funciona</strong>
+    <ul style="margin:6px 0 0 16px;line-height:1.8">
+        <li>Al iniciar sesión, el sistema carga automáticamente la sucursal, bodega y terminal asignada al usuario.</li>
+        <li><strong>Todas</strong> = sin restricción, el usuario puede operar en cualquier sucursal/bodega/terminal.</li>
+        <li>Los cajeros deben tener sucursal, bodega y terminal asignados para evitar selección manual.</li>
+        <li>Supervisores y administradores normalmente quedan sin restricción.</li>
+    </ul>
+</div>
+
+<!-- MODAL EDITAR / NUEVO -->
+@if (_editando != null)
+{
+    <div class="modal-overlay" @onclick="Cancelar">
+        <div class="modal-box" @onclick:stopPropagation>
+
+            <div class="modal-header">
+                <span class="modal-title">
+                    @(_esNuevo ? "Asignar usuario" : $"Editar — {_editando.UsuarioNombre}")
+                </span>
+                <button class="modal-close" @onclick="Cancelar">✕</button>
+            </div>
+
+            <div style="display:grid;gap:14px">
+
+                @if (_esNuevo)
+                {
+                    <div>
+                        <label class="form-label">Usuario <span style="color:var(--danger)">*</span></label>
+                        <select class="form-control" @bind="_editando.UsuarioId">
+                            <option value="0">— Seleccione —</option>
+                            @foreach (var u in _usuarios.Where(u => !_lista.Any(l => l.UsuarioId == u.Id)))
+                            {
+                                <option value="@u.Id">@u.NombreUsuario — @u.NombreCompleto</option>
+                            }
+                        </select>
+                    </div>
+                }
+
+                <div>
+                    <label class="form-label">Sucursal <span style="color:var(--text-muted);font-size:11px">(vacío = todas)</span></label>
+                    <select class="form-control" value="@(_editando.SucursalId ?? 0)"
+                            @onchange="OnSucursalChanged">
+                        <option value="0">— Todas —</option>
+                        @foreach (var s in _sucursales)
+                        {
+                            <option value="@s.Id">@s.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <div>
+                    <label class="form-label">Bodega <span style="color:var(--text-muted);font-size:11px">(vacío = todas)</span></label>
+                    <select class="form-control" value="@(_editando.BodegaId ?? 0)"
+                            @onchange="e => _editando.BodegaId = int.Parse(e.Value!.ToString()!) is 0 ? null : int.Parse(e.Value!.ToString()!)">
+                        <option value="0">— Todas —</option>
+                        @foreach (var b in _bodegasFiltradas)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <div>
+                    <label class="form-label">Terminal POS <span style="color:var(--text-muted);font-size:11px">(vacío = todas)</span></label>
+                    <select class="form-control" value="@(_editando.TerminalId ?? 0)"
+                            @onchange="e => _editando.TerminalId = int.Parse(e.Value!.ToString()!) is 0 ? null : int.Parse(e.Value!.ToString()!)">
+                        <option value="0">— Todas —</option>
+                        @foreach (var t in _terminalesFiltradas)
+                        {
+                            <option value="@t.Id">@t.Nombre</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_errorModal))
+            {
+                <div class="alert-danger" style="margin-top:12px">@_errorModal</div>
+            }
+
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+                <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                <button class="btn btn-primary" @onclick="Guardar" disabled="@_guardando">
+                    @(_guardando ? "Guardando…" : "✔ Guardar")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- CONFIRM ELIMINAR -->
+@if (_eliminando != null)
+{
+    <div class="modal-overlay" @onclick="() => _eliminando = null">
+        <div class="modal-box" style="max-width:420px" @onclick:stopPropagation>
+            <div class="modal-header">
+                <span class="modal-title">⚠ Quitar asignación</span>
+                <button class="modal-close" @onclick="() => _eliminando = null">✕</button>
+            </div>
+            <p>¿Quitar la configuración local de <strong>@_eliminando.UsuarioNombre</strong>?</p>
+            <p style="font-size:12px;color:var(--text-muted)">El usuario pasará a tener acceso a todas las sucursales, bodegas y terminales.</p>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+                <button class="btn btn-secondary" @onclick="() => _eliminando = null">Cancelar</button>
+                <button class="btn btn-danger" @onclick="Eliminar">🗑 Quitar</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<UsuarioLocal>  _lista             = new();
+    private List<Usuario>       _usuarios          = new();
+    private List<Sucursal>      _sucursales        = new();
+    private List<Bodega>        _bodegas           = new();
+    private List<Bodega>        _bodegasFiltradas  = new();
+    private List<TerminalPOS>   _terminales        = new();
+    private List<TerminalPOS>   _terminalesFiltradas = new();
+
+    private UsuarioLocal? _editando;
+    private UsuarioLocal? _eliminando;
+    private bool _esNuevo;
+    private bool _cargando;
+    private bool _guardando;
+    private string _error      = string.Empty;
+    private string _errorModal = string.Empty;
+    private string _ok         = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cargando = true;
+        var tLista     = UsuarioLocalSvc.GetAllAsync();
+        var tUsuarios  = UsuarioSvc.GetAllAsync();
+        var tSucursales = SucursalSvc.GetAllAsync();
+        var tBodegas   = BodegaSvc.GetAllAsync();
+        var tTerminales = TerminalSvc.GetAllAsync();
+        await Task.WhenAll(tLista, tUsuarios, tSucursales, tBodegas, tTerminales);
+
+        if (tLista.Result.IsSuccess)      _lista      = tLista.Result.Data!;
+        if (tUsuarios.Result.IsSuccess)   _usuarios   = tUsuarios.Result.Data!;
+        if (tSucursales.Result.IsSuccess) _sucursales = tSucursales.Result.Data!.Where(s => s.Activo).ToList();
+        if (tBodegas.Result.IsSuccess)    { _bodegas = tBodegas.Result.Data!; _bodegasFiltradas = _bodegas; }
+        if (tTerminales.Result.IsSuccess) { _terminales = tTerminales.Result.Data!; _terminalesFiltradas = _terminales; }
+        _cargando = false;
+    }
+
+    private void AbrirNuevo()
+    {
+        _esNuevo   = true;
+        _errorModal = string.Empty;
+        _editando  = new UsuarioLocal();
+        _bodegasFiltradas    = _bodegas;
+        _terminalesFiltradas = _terminales;
+    }
+
+    private void AbrirEditar(UsuarioLocal ul)
+    {
+        _esNuevo    = false;
+        _errorModal = string.Empty;
+        _editando   = new UsuarioLocal
+        {
+            UsuarioId      = ul.UsuarioId,
+            UsuarioNombre  = ul.UsuarioNombre,
+            NombreCompleto = ul.NombreCompleto,
+            RolNombre      = ul.RolNombre,
+            SucursalId     = ul.SucursalId,
+            SucursalNombre = ul.SucursalNombre,
+            BodegaId       = ul.BodegaId,
+            BodegaNombre   = ul.BodegaNombre,
+            TerminalId     = ul.TerminalId,
+            TerminalNombre = ul.TerminalNombre,
+        };
+        // Filtrar bodegas y terminales por sucursal si hay una fija
+        FiltrarPorSucursal(_editando.SucursalId);
+    }
+
+    private void OnSucursalChanged(ChangeEventArgs e)
+    {
+        var id = int.TryParse(e.Value?.ToString(), out var v) ? v : 0;
+        _editando!.SucursalId = id == 0 ? null : id;
+        // Limpiar bodega y terminal cuando cambia la sucursal
+        _editando.BodegaId  = null;
+        _editando.TerminalId = null;
+        FiltrarPorSucursal(_editando.SucursalId);
+    }
+
+    private void FiltrarPorSucursal(int? sucursalId)
+    {
+        _bodegasFiltradas    = sucursalId.HasValue
+            ? _bodegas.Where(b => b.SucursalId == sucursalId.Value).ToList()
+            : _bodegas;
+        _terminalesFiltradas = sucursalId.HasValue
+            ? _terminales.Where(t => t.SucursalId == sucursalId.Value).ToList()
+            : _terminales;
+    }
+
+    private void Cancelar() { _editando = null; _errorModal = string.Empty; }
+
+    private async Task Guardar()
+    {
+        _errorModal = string.Empty;
+        if (_esNuevo && _editando!.UsuarioId == 0)
+        {
+            _errorModal = "Seleccione un usuario.";
+            return;
+        }
+        _guardando = true;
+        var r = await UsuarioLocalSvc.GuardarAsync(
+            _editando!.UsuarioId,
+            _editando.SucursalId,
+            _editando.BodegaId,
+            _editando.TerminalId);
+        _guardando = false;
+
+        if (!r.IsSuccess) { _errorModal = r.ErrorMessage ?? "Error al guardar."; return; }
+
+        _ok = "Configuración guardada correctamente.";
+        _editando = null;
+        var rLista = await UsuarioLocalSvc.GetAllAsync();
+        if (rLista.IsSuccess) _lista = rLista.Data!;
+        await Task.Delay(3000);
+        _ok = string.Empty;
+        StateHasChanged();
+    }
+
+    private void ConfirmarEliminar(UsuarioLocal ul) => _eliminando = ul;
+
+    private async Task Eliminar()
+    {
+        var r = await UsuarioLocalSvc.EliminarAsync(_eliminando!.UsuarioId);
+        _eliminando = null;
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error al eliminar."; return; }
+        _ok = "Asignación eliminada.";
+        var rLista = await UsuarioLocalSvc.GetAllAsync();
+        if (rLista.IsSuccess) _lista = rLista.Data!;
+        await Task.Delay(3000);
+        _ok = string.Empty;
+        StateHasChanged();
+    }
+}

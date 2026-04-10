@@ -1,0 +1,425 @@
+@page "/dashboard"
+@inject ProductoService ProductoService
+@inject CategoriaService CategoriaService
+@inject BodegaService BodegaService
+@inject ClienteService ClienteService
+@inject FacturaService FacturaSvc
+@inject PedidoService PedidoSvc
+@inject OrdenCompraService OCSvc
+@inject SesionCajaService CajaSvc
+@inject SessionContext Session
+
+<PageTitle>Dashboard — JAPI POS</PageTitle>
+
+<!-- ══ BANNER ═══════════════════════════════════════════════════ -->
+<div class="dash-banner" style="align-items:flex-start">
+    <div>
+        <div class="dash-banner-title">
+            👋 Bienvenido, @Session.UsuarioActual?.NombreCompleto
+            @if (Session.Local?.TieneSucursalFija == true)
+            {
+                <span style="font-size:13px;font-weight:400;color:var(--primary);margin-left:10px">
+                    🏪 @Session.Local.SucursalNombre
+                </span>
+            }
+        </div>
+        <div class="dash-banner-sub">
+            @DateTime.Now.ToString("dddd, dd 'de' MMMM 'de' yyyy", new System.Globalization.CultureInfo("es"))
+            &nbsp;·&nbsp; @Session.UsuarioActual?.RolNombre
+        </div>
+    </div>
+    <button class="btn btn-secondary" @onclick="CargarAsync">↺ Actualizar</button>
+</div>
+
+@{
+    var maxCat  = gruposCategoria.Any() ? gruposCategoria.Max(g => g.Valor) : 1m;
+    var maxFact = facturasUltimos7.Any() ? facturasUltimos7.Max(d => d.Total) : 1m;
+    var pctOk   = totalProductos > 0 ? (totalProductos - stockBajo - sinStock) * 100.0 / totalProductos : 100.0;
+    var pctBaj  = totalProductos > 0 ? stockBajo * 100.0 / totalProductos : 0.0;
+    var pctSin  = totalProductos > 0 ? sinStock * 100.0 / totalProductos : 0.0;
+}
+
+@if (cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+else
+{
+    <!-- ══ FILA 1: KPIs principales ════════════════════════════════ -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px">
+
+        <!-- Ventas hoy -->
+        <div style="background:linear-gradient(135deg,#004d3d,#00C9A7);border-radius:10px;padding:18px 20px;color:#fff">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;opacity:.8;margin-bottom:6px">💰 Ventas Hoy</div>
+            <div style="font-size:26px;font-weight:800">$@totalVentasHoy.ToString("N2")</div>
+            <div style="font-size:12px;opacity:.7;margin-top:4px">@facturasHoy factura(s) emitida(s)</div>
+        </div>
+
+        <!-- Valor inventario -->
+        <div style="background:linear-gradient(135deg,#1a2f50,#002347);border-radius:10px;padding:18px 20px;border:1px solid var(--primary)">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--primary);margin-bottom:6px">📦 Valor Inventario</div>
+            <div style="font-size:22px;font-weight:800;color:var(--primary)">$@valorInventario.ToString("N2")</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">@totalProductos productos · @totalBodegas bodegas</div>
+        </div>
+
+        <!-- Pedidos pendientes -->
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--orange);margin-bottom:6px">📋 Pedidos Pendientes</div>
+            <div style="font-size:32px;font-weight:800;color:var(--orange)">@pedidosPendientes</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">requieren atención</div>
+        </div>
+
+        <!-- Caja -->
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:@(sesionesAbiertas>0?"var(--success)":"var(--text-muted)");margin-bottom:6px">🧾 Cajas Abiertas</div>
+            <div style="font-size:32px;font-weight:800;color:@(sesionesAbiertas>0?"var(--success)":"var(--text-muted)")">@sesionesAbiertas</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">sesiones activas</div>
+        </div>
+
+        <!-- OC -->
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--secondary);margin-bottom:6px">🛒 OC Pendientes</div>
+            <div style="font-size:32px;font-weight:800">@ocPendientes</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">$@totalOcPendiente.ToString("N0") por recibir</div>
+        </div>
+
+        <!-- Clientes -->
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--secondary);margin-bottom:6px">👥 Clientes</div>
+            <div style="font-size:32px;font-weight:800">@totalClientes</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">@totalCategorias categorías</div>
+        </div>
+    </div>
+
+    <!-- ══ FILA 2: Gráficos ════════════════════════════════════════ -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+
+        <!-- Valor por categoría (barras CSS) -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div style="padding:14px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px">
+                📊 Inventario por Categoría
+                <span style="font-weight:400;font-size:11px;color:var(--text-muted);margin-left:6px">(valor en costo)</span>
+            </div>
+            <div style="padding:12px 16px">
+                @if (gruposCategoria.Any())
+                {
+                    @foreach (var g in gruposCategoria.Take(8))
+                    {
+                        var pct = maxCat > 0 ? (double)(g.Valor / maxCat * 100) : 0;
+                        <div style="margin-bottom:10px">
+                            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+                                <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px">@g.Categoria</span>
+                                <span style="color:var(--primary);font-weight:700">$@g.Valor.ToString("N0")</span>
+                            </div>
+                            <div style="background:var(--bg);border-radius:4px;height:6px;overflow:hidden">
+                                <div style="width:@(pct.ToString("F1"))%;height:100%;background:var(--primary);border-radius:4px;transition:width .4s"></div>
+                            </div>
+                            <div style="font-size:10px;color:var(--text-muted);margin-top:1px">@g.Productos productos · @g.Stock.ToString("N0") uds.</div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div style="color:var(--text-muted);font-size:13px;padding:16px 0">Sin datos de categorías.</div>
+                }
+            </div>
+        </div>
+
+        <!-- Estado del stock -->
+        <div style="display:flex;flex-direction:column;gap:16px">
+
+            <!-- Salud del inventario -->
+            <div class="card" style="padding:16px">
+                <div style="font-weight:700;font-size:13px;margin-bottom:12px">🩺 Salud del Inventario</div>
+                <!-- Barra de 3 segmentos -->
+                <div style="display:flex;height:12px;border-radius:6px;overflow:hidden;margin-bottom:10px">
+                    <div style="width:@(pctOk.ToString("F1"))%;background:var(--success)"></div>
+                    <div style="width:@(pctBaj.ToString("F1"))%;background:var(--orange)"></div>
+                    <div style="width:@(pctSin.ToString("F1"))%;background:var(--danger)"></div>
+                </div>
+
+                <div style="display:flex;gap:16px;font-size:12px">
+                    <div style="display:flex;align-items:center;gap:5px">
+                        <div style="width:10px;height:10px;border-radius:2px;background:var(--success)"></div>
+                        <span>Normal (@(totalProductos - stockBajo - sinStock))</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:5px">
+                        <div style="width:10px;height:10px;border-radius:2px;background:var(--orange)"></div>
+                        <span>Bajo mínimo (@stockBajo)</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:5px">
+                        <div style="width:10px;height:10px;border-radius:2px;background:var(--danger)"></div>
+                        <span>Sin stock (@sinStock)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Ventas últimos 7 días -->
+            <div class="card" style="padding:16px;flex:1">
+                <div style="font-weight:700;font-size:13px;margin-bottom:12px">📈 Ventas — últimos 7 días</div>
+                @if (facturasUltimos7.Any())
+                {
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:70px">
+                        @foreach (var d in facturasUltimos7)
+                        {
+                            var h = maxFact > 0 ? (double)(d.Total / maxFact * 100) : 0;
+                            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px">
+                                <div title="$@d.Total.ToString("N2")"
+                                     style="width:100%;background:@(d.Fecha == DateTime.Today ? "var(--primary)" : "var(--border)");
+                                            border-radius:3px 3px 0 0;height:@(Math.Max(h, 4).ToString("F1"))%;
+                                            min-height:4px;cursor:default;transition:background .2s">
+                                </div>
+                                <div style="font-size:9px;color:var(--text-muted);text-align:center">@d.Fecha.ToString("dd/MM")</div>
+                            </div>
+                        }
+                    </div>
+                    <div style="text-align:right;font-size:11px;color:var(--text-muted);margin-top:6px">
+                        Total 7 días: <strong style="color:var(--success)">$@facturasUltimos7.Sum(d => d.Total).ToString("N2")</strong>
+                    </div>
+                }
+                else
+                {
+                    <div style="color:var(--text-muted);font-size:13px">Sin ventas en los últimos 7 días.</div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- ══ FILA 3: Tablas rápidas ══════════════════════════════════ -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+
+        <!-- Productos stock crítico -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px;display:flex;align-items:center;gap:8px">
+                ⚠ Stock Crítico
+                @if (stockBajo > 0 || sinStock > 0)
+                {
+                    <span class="badge badge-danger">@(stockBajo + sinStock)</span>
+                }
+            </div>
+            @if (productosStockBajo.Any())
+            {
+                <div class="table-wrapper" style="max-height:220px">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Producto</th>
+                                <th style="text-align:right">Stock</th>
+                                <th style="text-align:right">Mín.</th>
+                                <th style="text-align:right">Déficit</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var p in productosStockBajo.Take(8))
+                            {
+                                <tr>
+                                    <td style="font-size:12px">
+                                        @if (p.StockActual == 0)
+                                        { <span class="badge badge-danger" style="font-size:9px;margin-right:4px">0</span> }
+                                        @p.Nombre
+                                    </td>
+                                    <td style="text-align:right;color:var(--danger);font-weight:700">@p.StockActual.ToString("N2")</td>
+                                    <td style="text-align:right;color:var(--text-muted)">@p.StockMinimo.ToString("N2")</td>
+                                    <td style="text-align:right;color:var(--orange)">@((p.StockMinimo - p.StockActual).ToString("N2"))</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (productosStockBajo.Count > 8)
+                {
+                    <div style="padding:8px 16px;font-size:12px;color:var(--text-muted);border-top:1px solid var(--border)">
+                        +@(productosStockBajo.Count - 8) más —
+                        <a href="/inventario/stock-bajo" style="color:var(--primary)">ver todos →</a>
+                    </div>
+                }
+            }
+            else
+            {
+                <div style="padding:24px;text-align:center;color:var(--success);font-size:13px">
+                    ✔ Todos los productos tienen stock suficiente.
+                </div>
+            }
+        </div>
+
+        <!-- Sesiones de caja abiertas -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px">
+                🧾 Cajas Abiertas Hoy
+            </div>
+            @if (cajasAbiertas.Any())
+            {
+                <div class="table-wrapper" style="max-height:220px">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Usuario</th>
+                                <th>Terminal</th>
+                                <th style="text-align:right">Apertura</th>
+                                <th style="text-align:right">Monto</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in cajasAbiertas)
+                            {
+                                <tr>
+                                    <td style="font-size:12px;font-weight:600">@c.UsuarioNombre</td>
+                                    <td style="font-size:11px;color:var(--text-muted)">
+                                        @(string.IsNullOrEmpty(c.TerminalNombre) ? c.BodegaNombre ?? "—" : c.TerminalNombre)
+                                    </td>
+                                    <td style="text-align:right;font-size:11px;color:var(--text-muted)">@c.FechaApertura.ToString("HH:mm")</td>
+                                    <td style="text-align:right;font-weight:700;color:var(--success)">
+                                        $@(c.TotalEfectivo + c.TotalTarjeta + c.TotalTransferencia).ToString("N2")
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:13px">
+                    No hay cajas abiertas en este momento.
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- ══ Alertas ════════════════════════════════════════════════ -->
+    @if (stockBajo > 0)
+    {
+        <div class="alert-danger" style="display:flex;align-items:center;justify-content:space-between">
+            <span>⚠ <strong>@stockBajo producto(s)</strong> bajo stock mínimo @(sinStock > 0 ? $"· {sinStock} sin stock" : "")</span>
+            <a href="/inventario/stock-bajo" style="color:inherit;text-decoration:underline;font-size:12px">Ver todos →</a>
+        </div>
+    }
+    @if (pedidosPendientes > 0)
+    {
+        <div style="background:rgba(245,158,11,.08);border:1px solid var(--orange);border-radius:8px;padding:10px 16px;margin-top:8px;display:flex;align-items:center;justify-content:space-between">
+            <span style="color:var(--orange)">📋 <strong>@pedidosPendientes pedido(s)</strong> pendiente(s) de aprobación</span>
+            <a href="/ventas/pedidos" style="color:var(--orange);text-decoration:underline;font-size:12px">Ir a pedidos →</a>
+        </div>
+    }
+
+    <!-- Powered by -->
+    <div style="margin-top:24px;padding:14px 20px;background:var(--surface);border:1px solid var(--border);border-radius:12px;display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:10px">
+            <div style="width:36px;height:36px;background:linear-gradient(135deg,#004d3d,#00C9A7);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px">⚡</div>
+            <div>
+                <div style="font-weight:700;font-size:13px">JAPI POS — Sistema ERP Modular</div>
+                <div style="font-size:11px;color:var(--text-muted)">Gestión integral: Ventas · Compras · Inventario · Contabilidad · Caja</div>
+            </div>
+        </div>
+        <div style="text-align:right;font-size:11px;color:var(--text-muted)">
+            <div style="font-weight:600;color:var(--primary)">Powered by Claude AI</div>
+            <div>v1.0 · .NET 8 · Blazor Server</div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool cargando = true;
+
+    private int     totalProductos, stockBajo, sinStock, totalCategorias, totalBodegas, totalClientes;
+    private decimal valorInventario;
+    private List<Producto>    productos          = new();
+    private List<Producto>    productosStockBajo = new();
+    private List<SesionCaja>  cajasAbiertas      = new();
+
+    private int     facturasHoy;
+    private decimal totalVentasHoy;
+    private int     pedidosPendientes;
+    private int     sesionesAbiertas;
+    private int     ocPendientes;
+    private decimal totalOcPendiente;
+
+    private record GrupoCategoria(string Categoria, int Productos, decimal Stock, decimal Valor);
+    private List<GrupoCategoria> gruposCategoria = new();
+
+    private record DiaVenta(DateTime Fecha, decimal Total);
+    private List<DiaVenta> facturasUltimos7 = new();
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+
+        var tProd  = ProductoService.GetAllAsync();
+        var tStk   = ProductoService.GetStockBajoAsync();
+        var tCat   = CategoriaService.GetAllAsync();
+        var tBod   = BodegaService.GetAllAsync();
+        var tCli   = ClienteService.GetAllAsync();
+        var tFact  = FacturaSvc.GetAllAsync(DateTime.Today.AddDays(-6), DateTime.Today);
+        var tPed   = PedidoSvc.GetAllAsync("PENDIENTE");
+        var tOC    = OCSvc.GetAllAsync();
+        var tCaja  = CajaSvc.GetHistorialAsync(DateTime.Today, DateTime.Today);
+
+        await Task.WhenAll(tProd, tStk, tCat, tBod, tCli, tFact, tPed, tOC, tCaja);
+
+        if (tProd.Result.IsSuccess)
+        {
+            productos       = tProd.Result.Data!;
+            totalProductos  = productos.Count;
+            sinStock        = productos.Count(p => p.StockActual == 0);
+            valorInventario = productos.Sum(p => p.StockActual * p.CostoPromedio);
+
+            gruposCategoria = productos
+                .GroupBy(p => p.CategoriaNombre)
+                .Select(g => new GrupoCategoria(
+                    g.Key,
+                    g.Count(),
+                    g.Sum(p => p.StockActual),
+                    g.Sum(p => p.StockActual * p.CostoPromedio)))
+                .OrderByDescending(g => g.Valor)
+                .ToList();
+        }
+
+        if (tStk.Result.IsSuccess)
+        {
+            productosStockBajo = tStk.Result.Data!;
+            stockBajo          = productosStockBajo.Count;
+        }
+
+        if (tCat.Result.IsSuccess) totalCategorias = tCat.Result.Data!.Count;
+        if (tBod.Result.IsSuccess) totalBodegas    = tBod.Result.Data!.Count;
+        if (tCli.Result.IsSuccess) totalClientes   = tCli.Result.Data!.Count;
+
+        if (tFact.Result.IsSuccess)
+        {
+            var emitidas = tFact.Result.Data!.Where(f => f.Estado == "EMITIDA").ToList();
+
+            // Ventas de hoy
+            var hoy       = emitidas.Where(f => f.FechaEmision.Date == DateTime.Today).ToList();
+            facturasHoy   = hoy.Count;
+            totalVentasHoy = hoy.Sum(f => f.Total);
+
+            // Barras por día (últimos 7 días)
+            facturasUltimos7 = Enumerable.Range(0, 7)
+                .Select(i => DateTime.Today.AddDays(-6 + i))
+                .Select(d => new DiaVenta(d,
+                    emitidas.Where(f => f.FechaEmision.Date == d).Sum(f => f.Total)))
+                .ToList();
+        }
+
+        if (tPed.Result.IsSuccess)
+            pedidosPendientes = tPed.Result.Data!.Count;
+
+        if (tOC.Result.IsSuccess)
+        {
+            var pend         = tOC.Result.Data!.Where(o => o.Estado == "PENDIENTE").ToList();
+            ocPendientes     = pend.Count;
+            totalOcPendiente = pend.Sum(o => o.TotalImporte);
+        }
+
+        if (tCaja.Result.IsSuccess)
+        {
+            var sesiones     = tCaja.Result.Data!;
+            cajasAbiertas    = sesiones.Where(s => s.Estado == "ABIERTA").ToList();
+            sesionesAbiertas = cajasAbiertas.Count;
+        }
+
+        cargando = false;
+    }
+}

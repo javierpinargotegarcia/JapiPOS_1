@@ -1,0 +1,360 @@
+@page "/ventas/sucursales"
+@inject SucursalService SucursalSvc
+@inject BodegaService BodegaSvc
+@using Microsoft.AspNetCore.Components.Forms
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+
+<PageTitle>Sucursales — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Sucursales / Puntos de Emisión</div>
+        <div class="page-subtitle">Datos de facturación electrónica por establecimiento</div>
+    </div>
+    <button class="btn btn-primary" @onclick="Nuevo">+ Nueva Sucursal</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<div class="content-grid @(!_panelVisible ? "no-panel" : "")">
+
+    <!-- Tabla principal -->
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Nombre</th>
+                            <th>RUC</th>
+                            <th>Razón Social</th>
+                            <th style="text-align:center">Estab.</th>
+                            <th style="text-align:center">P.Emis.</th>
+                            <th>Dirección</th>
+                            <th style="text-align:center">Principal</th>
+                            <th>Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in _sucursales)
+                        {
+                            <tr class="@(_seleccionada?.Id == s.Id ? "selected" : "")"
+                                @onclick="() => Seleccionar(s)">
+                                <td><strong>@s.Nombre</strong></td>
+                                <td class="text-muted">@s.RUC</td>
+                                <td>@s.RazonSocial</td>
+                                <td style="text-align:center"><span class="badge badge-secondary">@s.CodigoEstablecimiento</span></td>
+                                <td style="text-align:center"><span class="badge badge-secondary">@s.PuntoEmision</span></td>
+                                <td class="text-muted" style="font-size:12px">@s.Direccion</td>
+                                <td style="text-align:center">
+                                    @if (s.EsPrincipal)
+                                    {
+                                        <span class="badge badge-primary">★ Principal</span>
+                                    }
+                                </td>
+                                <td>
+                                    <span class="badge @(s.Activo ? "badge-success" : "badge-danger")">
+                                        @(s.Activo ? "Activo" : "Inactivo")
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                        @if (_sucursales.Count == 0)
+                        {
+                            <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted)">Sin sucursales registradas.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Panel lateral -->
+    @if (_panelVisible)
+    {
+        <div class="side-panel">
+            <div class="card">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(_esNueva ? "Nueva Sucursal" : "Editar Sucursal")</div>
+
+                    <div class="form-group">
+                        <label class="form-label">Nombre *</label>
+                        <input class="form-control" @bind="_fNombre" placeholder="Ej: Matriz, Sucursal Norte" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">RUC (13 dígitos) *</label>
+                        <input class="form-control" @bind="_fRUC" placeholder="0000000000001" maxlength="13" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Razón Social *</label>
+                        <input class="form-control" @bind="_fRazonSocial" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Nombre Comercial</label>
+                        <input class="form-control" @bind="_fNombreComercial" placeholder="Opcional" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Dirección *</label>
+                        <input class="form-control" @bind="_fDireccion" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Teléfono</label>
+                        <input class="form-control" @bind="_fTelefono" />
+                    </div>
+
+                    <!-- Códigos de facturación electrónica -->
+                    <div style="background:var(--surface-2,rgba(0,0,0,0.03));border-radius:6px;padding:12px;margin-bottom:12px">
+                        <div style="font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:8px;text-transform:uppercase">
+                            Numeración Electrónica
+                        </div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                            <div class="form-group" style="margin-bottom:0">
+                                <label class="form-label">Establecimiento *</label>
+                                <input class="form-control" @bind="_fCodigoEstab" maxlength="3" placeholder="001" style="text-align:center;font-size:18px;font-weight:700;letter-spacing:2px" />
+                            </div>
+                            <div class="form-group" style="margin-bottom:0">
+                                <label class="form-label">Punto Emisión *</label>
+                                <input class="form-control" @bind="_fPuntoEmision" maxlength="3" placeholder="001" style="text-align:center;font-size:18px;font-weight:700;letter-spacing:2px" />
+                            </div>
+                        </div>
+                        <div style="font-size:11px;color:var(--text-muted);margin-top:6px;text-align:center">
+                            Formato: @_fCodigoEstab-@_fPuntoEmision-000000001
+                        </div>
+                    </div>
+
+                    <!-- Bodega Principal -->
+                    <div class="form-group">
+                        <label class="form-label">Bodega Principal *</label>
+                        <select class="form-control" @bind="_fBodegaPrincipalId">
+                            <option value="0">— Sin bodega asignada —</option>
+                            @foreach (var b in _bodegas)
+                            {
+                                <option value="@b.Id">@b.Nombre @(b.SucursalNombre != string.Empty ? $"({b.SucursalNombre})" : "")</option>
+                            }
+                        </select>
+                        <small style="color:var(--text-muted)">
+                            Stock ingresado y vendido desde esta sucursal afectará a esta bodega.
+                        </small>
+                    </div>
+
+                    <!-- Firma Electrónica SRI -->
+                    <div style="background:var(--surface-2,rgba(0,0,0,0.03));border-radius:6px;padding:12px;margin-bottom:12px">
+                        <div style="font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:8px;text-transform:uppercase">
+                            Firma Electrónica SRI
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">Ambiente</label>
+                            <select class="form-control" @bind="_fTipoAmbiente">
+                                <option value="1">1 — Pruebas (Certificación SRI)</option>
+                                <option value="2">2 — Producción</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">
+                                Certificado .p12
+                                @if (!_esNueva && _fTieneCertificado)
+                                {
+                                    <span style="color:var(--color-success,#22c55e);font-size:11px;margin-left:6px">✓ Cargado</span>
+                                }
+                            </label>
+                            <InputFile OnChange="OnCertificadoChanged" accept=".p12,.pfx"
+                                       class="form-control" style="padding:4px" />
+                            @if (!_esNueva && _fTieneCertificado)
+                            {
+                                <small style="color:var(--text-muted)">Dejar vacío para conservar el certificado actual.</small>
+                            }
+                        </div>
+
+                        <div class="form-group" style="margin-bottom:0">
+                            <label class="form-label">Clave del Certificado</label>
+                            <input type="password" class="form-control" @bind="_fClaveCert"
+                                   placeholder="@(!_esNueva && _fTieneCertificado ? "Sin cambios (dejar vacío)" : "Contraseña del .p12")" />
+                        </div>
+                    </div>
+
+                    @if (!_esNueva)
+                    {
+                        <div class="form-group">
+                            <label class="form-label">Estado</label>
+                            <select class="form-control" value="@(_fActivo ? "1" : "0")" @onchange="OnActivoChanged">
+                                <option value="1">Activo</option>
+                                <option value="0">Inactivo</option>
+                            </select>
+                        </div>
+                    }
+
+                    <div class="form-group">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                            <input type="checkbox" @bind="_fEsPrincipal" />
+                            <span>Marcar como sucursal principal</span>
+                        </label>
+                        <small style="color:var(--text-muted)">Se seleccionará por defecto al crear facturas.</small>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(_msgPanel))
+                    {
+                        <div class="alert-danger">@_msgPanel</div>
+                    }
+
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                        <button class="btn btn-primary" @onclick="Guardar" disabled="@_guardando">💾 Guardar</button>
+                        @if (!_esNueva)
+                        {
+                            <button class="btn btn-danger" @onclick="Eliminar" disabled="@_guardando">🗑 Eliminar</button>
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (_guardando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Sucursal> _sucursales   = new();
+    private List<Bodega>   _bodegas      = new();
+    private Sucursal?      _seleccionada;
+
+    private bool   _panelVisible, _esNueva, _guardando;
+    private string _msg = string.Empty, _msgPanel = string.Empty;
+    private bool   _error;
+
+    // Campos formulario
+    private int    _fId;
+    private string _fNombre          = string.Empty;
+    private string _fRUC             = string.Empty;
+    private string _fRazonSocial     = string.Empty;
+    private string _fNombreComercial = string.Empty;
+    private string _fDireccion       = string.Empty;
+    private string _fTelefono        = string.Empty;
+    private string _fCodigoEstab     = "001";
+    private string _fPuntoEmision    = "001";
+    private int    _fTipoAmbiente      = 1;
+    private int    _fTipoEmision       = 1;
+    private int    _fBodegaPrincipalId = 0;
+    private string? _fCertBase64;          // null = no cambiar
+    private string? _fClaveCert;           // null = no cambiar
+    private bool   _fTieneCertificado;
+    private bool   _fEsPrincipal;
+    private bool   _fActivo = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(Cargar(), CargarBodegas());
+    }
+
+    private async Task Cargar()
+    {
+        var r = await SucursalSvc.GetAllAsync();
+        if (r.IsSuccess) _sucursales = r.Data!;
+    }
+
+    private async Task CargarBodegas()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    private void Seleccionar(Sucursal s)
+    {
+        _seleccionada = s; _esNueva = false; _panelVisible = true;
+        _msgPanel = string.Empty;
+        _fId = s.Id; _fNombre = s.Nombre; _fRUC = s.RUC;
+        _fRazonSocial = s.RazonSocial; _fNombreComercial = s.NombreComercial;
+        _fDireccion = s.Direccion; _fTelefono = s.Telefono;
+        _fCodigoEstab = s.CodigoEstablecimiento; _fPuntoEmision = s.PuntoEmision;
+        _fTipoAmbiente = s.TipoAmbiente; _fTipoEmision = s.TipoEmision;
+        _fBodegaPrincipalId = s.BodegaPrincipalId ?? 0;
+        _fTieneCertificado = s.TieneCertificado;
+        _fCertBase64 = null; _fClaveCert = null; // no exponer ni limpiar el cert existente
+        _fEsPrincipal = s.EsPrincipal; _fActivo = s.Activo;
+    }
+
+    private void Nuevo()
+    {
+        _seleccionada = null; _esNueva = true; _panelVisible = true;
+        _msgPanel = string.Empty;
+        _fId = 0; _fNombre = string.Empty; _fRUC = string.Empty;
+        _fRazonSocial = string.Empty; _fNombreComercial = string.Empty;
+        _fDireccion = string.Empty; _fTelefono = string.Empty;
+        _fCodigoEstab = "001"; _fPuntoEmision = "001";
+        _fTipoAmbiente = 1; _fTipoEmision = 1;
+        _fBodegaPrincipalId = 0;
+        _fCertBase64 = null; _fClaveCert = null; _fTieneCertificado = false;
+        _fEsPrincipal = _sucursales.Count == 0;
+        _fActivo = true;
+    }
+
+    private async Task Guardar()
+    {
+        _msgPanel = string.Empty; _guardando = true;
+
+        if (_esNueva)
+        {
+            var r = await SucursalSvc.CrearAsync(
+                _fNombre, _fRUC, _fRazonSocial, _fNombreComercial,
+                _fDireccion, _fTelefono, _fCodigoEstab, _fPuntoEmision,
+                _fTipoAmbiente, _fTipoEmision, _fCertBase64, _fClaveCert,
+                _fBodegaPrincipalId > 0 ? _fBodegaPrincipalId : null, _fEsPrincipal);
+            _guardando = false;
+            if (!r.IsSuccess) { _msgPanel = r.ErrorMessage; return; }
+            _msg = $"Sucursal '{_fNombre}' creada."; _error = false;
+        }
+        else
+        {
+            var r = await SucursalSvc.ActualizarAsync(
+                _fId, _fNombre, _fRUC, _fRazonSocial, _fNombreComercial,
+                _fDireccion, _fTelefono, _fCodigoEstab, _fPuntoEmision,
+                _fTipoAmbiente, _fTipoEmision, _fCertBase64, _fClaveCert,
+                _fBodegaPrincipalId > 0 ? _fBodegaPrincipalId : null, _fEsPrincipal, _fActivo);
+            _guardando = false;
+            if (!r.IsSuccess) { _msgPanel = r.ErrorMessage; return; }
+            _msg = "Sucursal actualizada."; _error = false;
+        }
+
+        _panelVisible = false;
+        await Cargar();
+    }
+
+    private async Task Eliminar()
+    {
+        _guardando = true;
+        var r = await SucursalSvc.EliminarAsync(_fId);
+        _guardando = false;
+        if (!r.IsSuccess) { _msgPanel = r.ErrorMessage; _error = true; return; }
+        _msg = "Sucursal desactivada."; _error = false;
+        _panelVisible = false;
+        await Cargar();
+    }
+
+    private void Cancelar() { _panelVisible = false; _seleccionada = null; }
+
+    private async Task OnCertificadoChanged(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file is null) return;
+        // Límite 500 KB — los certificados .p12 raramente superan 10 KB
+        const long maxBytes = 512_000;
+        using var ms = new System.IO.MemoryStream();
+        await file.OpenReadStream(maxBytes).CopyToAsync(ms);
+        _fCertBase64 = Convert.ToBase64String(ms.ToArray());
+    }
+
+    private void OnActivoChanged(ChangeEventArgs e) => _fActivo = e.Value?.ToString() == "1";
+}

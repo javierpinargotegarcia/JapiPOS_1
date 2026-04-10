@@ -1,0 +1,175 @@
+@inject SessionContext Session
+@inject SessionStorageService SessionStorage
+@inject NavigationManager Nav
+@inject AuditoriaService Auditoria
+
+<nav class="sidebar">
+
+    <div class="sidebar-brand">
+        <img src="/images/logo/logo.png" alt="Logo" class="sidebar-logo" />
+        <div>
+            <div class="brand-name">JAPI <span>POS</span></div>
+            <div class="brand-sub">PUNTO DE VENTA</div>
+        </div>
+    </div>
+
+    <div class="sidebar-nav-content">
+        @foreach (var grupo in GruposPadre)
+        {
+            var abierto = _abiertos.Contains(grupo.Id);
+            <div class="nav-group">
+                <div class="nav-group-header @(abierto ? "open" : "")"
+                     @onclick="() => ToggleGrupo(grupo.Id)">
+                    <span>@(!string.IsNullOrEmpty(grupo.Icono) && !grupo.Icono.All(c => c == '?') ? grupo.Icono + " " : "")@grupo.Titulo</span>
+                    <span class="nav-arrow @(abierto ? "open" : "")">▶</span>
+                </div>
+
+                @if (abierto)
+                {
+                    @foreach (var item in grupo.Hijos.OrderBy(h => h.Orden))
+                    {
+                        @if (string.IsNullOrEmpty(item.ViewModelTarget))
+                        {
+                            <!-- Separador de sección -->
+                            <div class="nav-separator">@item.Titulo</div>
+                        }
+                        else
+                        {
+                            var ruta = GetRuta(item.ViewModelTarget);
+                            if (ruta != null)
+                            {
+                                <a class="nav-item @(EsActivo(ruta) ? "active" : "")"
+                                   href="@ruta">
+                                    @(item.Icono != "▸" && !string.IsNullOrEmpty(item.Icono) && !item.Icono.All(c => c == '?') ? item.Icono + " " : "")@item.Titulo
+                                </a>
+                            }
+                        }
+                    }
+                }
+            </div>
+        }
+    </div>
+
+    <div class="sidebar-footer">
+        <div>
+            <div class="user-name">@Session.UsuarioActual?.NombreCompleto</div>
+            <div class="user-role">@Session.UsuarioActual?.RolNombre</div>
+        </div>
+        <button class="btn-logout" title="Cerrar sesión" @onclick="CerrarSesion">⏻</button>
+    </div>
+</nav>
+
+@code {
+    private readonly HashSet<int> _abiertos = new();
+
+    private IEnumerable<MenuItem> GruposPadre =>
+        Session.MenuItems.Where(m => m.TieneHijos).OrderBy(m => m.Orden);
+
+    protected override void OnInitialized()
+    {
+        // Abre el grupo del ítem activo por defecto
+        var rutaActual = "/" + Nav.Uri.Split('/').Skip(3).FirstOrDefault();
+        foreach (var grupo in GruposPadre)
+        {
+            if (grupo.Hijos.Any(h => GetRuta(h.ViewModelTarget) == Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0]))
+                _abiertos.Add(grupo.Id);
+        }
+        if (_abiertos.Count == 0 && GruposPadre.Any())
+            _abiertos.Add(GruposPadre.First().Id);
+    }
+
+    private void ToggleGrupo(int id)
+    {
+        if (!_abiertos.Remove(id))
+            _abiertos.Add(id);
+    }
+
+    private bool EsActivo(string ruta) =>
+        "/" + Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0] == ruta ||
+        Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0] == ruta.TrimStart('/');
+
+    private async Task CerrarSesion()
+    {
+        // S.1 — Auditoría de logout
+        if (Session.IsAuthenticated)
+        {
+            Auditoria.Registrar(
+                usuarioId:    Session.UsuarioId,
+                nombreUsuario: Session.UsuarioActual!.NombreUsuario,
+                modulo:       AuditoriaModulos.Seguridad,
+                tipoAccion:   AuditoriaTipos.Logout,
+                descripcion:  "Cierre de sesión manual");
+        }
+
+        Session.CerrarSesion();
+        await SessionStorage.LimpiarAsync();
+        Nav.NavigateTo("/login");
+    }
+
+    private static readonly Dictionary<string, string> _rutas = new()
+    {
+        // Inventario
+        ["ProductosViewModel"]               = "/inventario/productos",
+        ["CategoriasViewModel"]              = "/inventario/categorias",
+        ["BodegasViewModel"]                 = "/inventario/bodegas",
+        ["UnidadMedidaViewModel"]            = "/inventario/unidades-medida",
+        ["KardexViewModel"]                  = "/inventario/kardex",
+        ["TransferenciasViewModel"]          = "/inventario/transferencias",
+        ["StockBajoViewModel"]               = "/inventario/stock-bajo",
+        ["InformeStockViewModel"]            = "/inventario/informes/stock",
+        ["InformeValorizacionViewModel"]     = "/inventario/informes/valorizacion",
+        ["InformeMovimientosViewModel"]      = "/inventario/informes/movimientos",
+        ["InformeProductosViewModel"]        = "/inventario/informes/productos",
+        // Compras
+        ["ProveedoresViewModel"]             = "/compras/proveedores",
+        ["OrdenesCompraViewModel"]           = "/compras/ordenes",
+        ["InformeComprasProvViewModel"]      = "/compras/informes/proveedores",
+        ["InformeComprasPeriodoViewModel"]   = "/compras/informes/periodo",
+        ["DeudaVsPagosViewModel"]            = "/compras/informes/deuda-pagos",
+        // Clientes
+        ["ClientesViewModel"]                = "/clientes",
+        ["InformeClientesViewModel"]         = "/clientes/informes/categorias",
+        // Ventas
+        ["PuntoVentaViewModel"]              = "/ventas/pos",
+        ["FacturaDirectaViewModel"]          = "/ventas/factura-directa",
+        ["PedidosViewModel"]                 = "/ventas/pedidos",
+        ["HistorialVentasViewModel"]         = "/ventas/historial",
+        ["SesionCajaViewModel"]              = "/ventas/caja",
+        ["MovimientosCajaViewModel"]         = "/caja/movimientos",
+        ["InformeCierresCajaModuloViewModel"] = "/ventas/informes/cierres-caja",
+        ["SucursalesViewModel"]              = "/ventas/sucursales",
+        ["TerminalPOSViewModel"]             = "/ventas/config/terminales",
+        ["InformeVentasDiaViewModel"]         = "/ventas/informes/dia",
+        ["InformeCierresCajaViewModel"]       = "/ventas/informes/cierres-caja",
+        ["InformeGeneralCierresViewModel"]    = "/ventas/informes/cierres-general",
+        // Seguridad
+        ["UsuariosViewModel"]                = "/seguridad/usuarios",
+        ["RolesViewModel"]                   = "/seguridad/roles",
+        ["UsuarioLocalesViewModel"]          = "/seguridad/usuario-locales",
+        ["AuditoriaViewModel"]               = "/seguridad/auditoria",     // S.1
+        ["LogsViewModel"]                    = "/seguridad/logs",
+        ["MigracionesViewModel"]              = "/seguridad/migraciones",
+        ["ConfigSesionViewModel"]             = "/seguridad/config-sesion",  // S.5
+        ["DashboardViewModel"]               = "/dashboard",
+        // Devoluciones
+        ["DevolucionVentasViewModel"]        = "/ventas/devoluciones",
+        ["DevolucionComprasViewModel"]       = "/compras/devoluciones",
+        // Contabilidad
+        ["PlanCuentasViewModel"]             = "/contabilidad/plan-cuentas",
+        ["RubrosViewModel"]                  = "/contabilidad/rubros",
+        ["ConfigContableViewModel"]           = "/contabilidad/config-contable",
+        ["ConfigContableGlobalViewModel"]     = "/contabilidad/config-global",  // A.5
+        ["InformesContablesViewModel"]        = "/contabilidad/informes",
+        // Configuración
+        ["ConfigInventarioViewModel"]        = "/inventario/configuracion",
+        ["ConfigComprasViewModel"]           = "/compras/configuracion",
+        ["ConfigClientesViewModel"]          = "/clientes/configuracion",
+        ["ConfigVentasViewModel"]            = "/ventas/configuracion",
+        ["SecuenciasDocumentoViewModel"]     = "/configuracion/secuencias",
+        // Sistema
+        ["ConfigImpresionViewModel"]         = "/sistema/impresion",
+    };
+
+    private static string? GetRuta(string target) =>
+        _rutas.TryGetValue(target, out var r) ? r : null;
+}

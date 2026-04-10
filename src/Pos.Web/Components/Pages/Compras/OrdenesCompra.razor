@@ -1,0 +1,594 @@
+@page "/compras/ordenes"
+@using global::Compras.Application.Services
+@using global::Compras.Domain.Compras
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@inject OrdenCompraService OCSvc
+@inject ProveedorService ProveedorSvc
+@inject ProductoService ProductoSvc
+@inject BodegaService BodegaSvc
+@inject SessionContext Session
+
+<PageTitle>Órdenes de Compra</PageTitle>
+
+@if (_vista == "lista")
+{
+    <div class="page-header">
+        <h2>Órdenes de Compra</h2>
+        <button class="btn btn-primary" @onclick="NuevaOrden">+ Nueva OC</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_msgLista))
+    {
+        <div class="alert @(_errorLista ? "alert-danger" : "alert-success")">@_msgLista</div>
+    }
+
+    <!-- Filtros -->
+    <div class="filtros-bar mb-2">
+        <select class="form-control filtro-sm" @bind="_filtroEstado">
+            <option value="">Todos los estados</option>
+            <option value="PENDIENTE">PENDIENTE</option>
+            <option value="RECIBIDA">RECIBIDA</option>
+            <option value="ANULADA">ANULADA</option>
+        </select>
+        <button class="btn btn-secondary btn-sm" @onclick="Cargar">Filtrar</button>
+    </div>
+
+    <table class="table table-hover">
+        <thead>
+            <tr>
+                <th>Número</th>
+                <th>Proveedor</th>
+                <th>Factura</th>
+                <th>Bodega</th>
+                <th>Estado</th>
+                <th>Total</th>
+                <th>Fecha</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var oc in ListaFiltrada)
+            {
+                <tr>
+                    <td><a href="#" @onclick="() => AbrirDetalle(oc)" @onclick:preventDefault>@oc.Numero</a></td>
+                    <td>@oc.ProveedorNombre</td>
+                    <td>@(oc.NumeroFactura ?? "-")</td>
+                    <td>@oc.BodegaNombre</td>
+                    <td><span class="badge @BadgeClass(oc.Estado)">@oc.Estado</span></td>
+                    <td class="text-right">@oc.TotalImporte.ToString("N2")</td>
+                    <td>@oc.FechaCreacion.ToString("dd/MM/yyyy")</td>
+                    <td>
+                        <button class="btn btn-sm btn-outline-primary" @onclick="() => AbrirDetalle(oc)">Ver</button>
+                    </td>
+                </tr>
+            }
+            @if (!ListaFiltrada.Any())
+            {
+                <tr><td colspan="8" class="text-center text-muted">Sin registros</td></tr>
+            }
+        </tbody>
+    </table>
+}
+else if (_vista == "detalle")
+{
+    <!-- ====================================================
+         VISTA DETALLE / EDICIÓN DE ORDEN
+         ==================================================== -->
+    <div class="page-header">
+        <div>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="VolverLista">← Volver</button>
+            <h2 style="display:inline; margin-left:12px;">
+                @(_oc.Id == 0 ? "Nueva Orden de Compra" : _oc.Numero)
+            </h2>
+            @if (_oc.Id > 0)
+            {
+                <span class="badge @BadgeClass(_oc.Estado) ms-2">@_oc.Estado</span>
+            }
+        </div>
+        @if (_oc.Id > 0 && _oc.Estado == "PENDIENTE")
+        {
+            <div>
+                <button class="btn btn-danger btn-sm" @onclick="ConfirmarAnular">Anular</button>
+                <button class="btn btn-success" @onclick="ConfirmarRecibir" disabled="@(_detalle.Count == 0)">
+                    ✔ Recibir OC
+                </button>
+            </div>
+        }
+    </div>
+
+    @if (!string.IsNullOrEmpty(_msgDetalle))
+    {
+        <div class="alert @(_errorDetalle ? "alert-danger" : "alert-success")">@_msgDetalle</div>
+    }
+
+    <!-- Encabezado -->
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="form-row">
+                <div class="form-group col-md-4">
+                    <label>Proveedor *</label>
+                    <select class="form-control" @bind="_oc.ProveedorId" disabled="@(_oc.Estado != "PENDIENTE")">
+                        <option value="0">-- Seleccione --</option>
+                        @foreach (var p in _proveedores)
+                        {
+                            <option value="@p.Id">@p.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group col-md-3">
+                    <label>N° Factura Proveedor</label>
+                    <input class="form-control" @bind="_oc.NumeroFactura" placeholder="Ej: FAC-001"
+                           disabled="@(_oc.Estado != "PENDIENTE")" />
+                </div>
+                <div class="form-group col-md-3">
+                    <label>Bodega destino *</label>
+                    <select class="form-control" @bind="_oc.BodegaId" disabled="@(_oc.Estado != "PENDIENTE")">
+                        <option value="0">-- Seleccione --</option>
+                        @foreach (var b in _bodegas)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group col-md-2" style="display:flex;align-items:flex-end;">
+                    @if (_oc.Estado == "PENDIENTE")
+                    {
+                        <button class="btn btn-primary w-100" @onclick="GuardarEncabezado" disabled="@_guardando">
+                            @(_guardando ? "..." : (_oc.Id == 0 ? "Crear OC" : "Guardar"))
+                        </button>
+                    }
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Observación</label>
+                <input class="form-control" @bind="_oc.Observacion" disabled="@(_oc.Estado != "PENDIENTE")" />
+            </div>
+        </div>
+    </div>
+
+    @if (_oc.Id > 0)
+    {
+        <!-- Detalle de líneas -->
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <strong>Líneas de detalle</strong>
+                @if (_oc.Estado == "PENDIENTE")
+                {
+                    <button class="btn btn-sm btn-outline-primary" @onclick="AbrirAgregarLinea">+ Agregar producto</button>
+                }
+            </div>
+            <div class="card-body p-0">
+                <table class="table table-sm mb-0">
+                    <thead>
+                        <tr>
+                            <th>Código</th>
+                            <th>Producto</th>
+                            <th>Unidad</th>
+                            <th class="text-right">Cantidad</th>
+                            <th class="text-right">Costo Unit.</th>
+                            <th class="text-right">Subtotal</th>
+                            @if (_oc.Estado == "PENDIENTE") { <th></th> }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _detalle)
+                        {
+                            <tr>
+                                <td>@d.ProductoCodigo</td>
+                                <td>@d.ProductoNombre</td>
+                                <td>@d.UnidadAbreviatura</td>
+                                <td class="text-right">@d.Cantidad.ToString("N4")</td>
+                                <td class="text-right">@d.CostoUnitario.ToString("N4")</td>
+                                <td class="text-right">@d.Subtotal.ToString("N2")</td>
+                                @if (_oc.Estado == "PENDIENTE")
+                                {
+                                    <td>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => EditarLinea(d)">✏</button>
+                                        <button class="btn btn-sm btn-outline-danger"    @onclick="() => ConfirmarEliminarLinea(d)">✕</button>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                        @if (_detalle.Count == 0)
+                        {
+                            <tr><td colspan="7" class="text-center text-muted p-3">Sin productos. Agregue al menos uno para poder recibir.</td></tr>
+                        }
+                    </tbody>
+                    @if (_detalle.Count > 0)
+                    {
+                        <tfoot>
+                            <tr class="table-active fw-bold">
+                                <td colspan="5" class="text-right">TOTAL:</td>
+                                <td class="text-right">@_detalle.Sum(d => d.Subtotal).ToString("N2")</td>
+                                @if (_oc.Estado == "PENDIENTE") { <td></td> }
+                            </tr>
+                        </tfoot>
+                    }
+                </table>
+            </div>
+        </div>
+    }
+}
+
+<!-- ============================================================
+     MODAL: Agregar / Editar línea
+     ============================================================ -->
+@if (_mostrarModalLinea)
+{
+    <div class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <span>@(_lineaEditando.Id == 0 ? "Agregar producto" : "Editar línea")</span>
+                <button class="modal-close" @onclick="CerrarModalLinea">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Producto *</label>
+                    <input class="form-control" placeholder="Buscar por nombre o código..."
+                           @bind="_busquedaProducto" @oninput="BuscarProducto" />
+                    @if (_productosBusqueda.Count > 0)
+                    {
+                        <ul class="list-group mt-1" style="max-height:200px;overflow-y:auto;position:absolute;z-index:1000;width:90%">
+                            @foreach (var p in _productosBusqueda)
+                            {
+                                <li class="list-group-item list-group-item-action" style="cursor:pointer"
+                                    @onclick="() => SeleccionarProducto(p)">
+                                    <strong>@p.Codigo</strong> — @p.Nombre
+                                    <small class="text-muted ms-2">Stock: @p.StockActual.ToString("N2") | CostoP: @p.CostoPromedio.ToString("N4")</small>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    @if (_lineaEditando.ProductoId > 0)
+                    {
+                        <small class="text-success">✔ @_lineaEditando.ProductoNombre (@_lineaEditando.ProductoCodigo)</small>
+                    }
+                </div>
+                <div class="form-row">
+                    <div class="form-group col-md-6">
+                        <label>Cantidad *</label>
+                        <input class="form-control" type="number" min="0.0001" step="0.0001"
+                               @bind="_lineaEditando.Cantidad" />
+                    </div>
+                    <div class="form-group col-md-6">
+                        <label>Costo Unitario *</label>
+                        <input class="form-control" type="number" min="0" step="0.0001"
+                               @bind="_lineaEditando.CostoUnitario" />
+                    </div>
+                </div>
+                <div class="text-right text-muted">
+                    Subtotal: <strong>@((_lineaEditando.Cantidad * _lineaEditando.CostoUnitario).ToString("N2"))</strong>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CerrarModalLinea">Cancelar</button>
+                <button class="btn btn-primary" @onclick="GuardarLinea" disabled="@_guardando">
+                    @(_guardando ? "Guardando..." : "Guardar")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ============================================================
+     MODAL CONFIRMACIÓN: Anular / Recibir / Eliminar línea
+     ============================================================ -->
+@if (_mostrarConfirm)
+{
+    <div class="modal-overlay">
+        <div class="modal-box" style="max-width:420px">
+            <div class="modal-header">
+                <span>@_confirmTitulo</span>
+                <button class="modal-close" @onclick="() => _mostrarConfirm = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <p>@_confirmMensaje</p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _mostrarConfirm = false">No</button>
+                <button class="btn @_confirmBtnClass" @onclick="EjecutarConfirm">@_confirmBtnTexto</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // ================================================================
+    // ESTADO
+    // ================================================================
+    private string _vista = "lista";
+    private List<OrdenCompra>        _listaOC    = new();
+    private List<DetalleOrdenCompra> _detalle    = new();
+    private List<Proveedor>          _proveedores = new();
+    private List<Bodega>             _bodegas    = new();
+    private List<Producto>           _productosBusqueda = new();
+
+    private OrdenCompra        _oc             = new();
+    private DetalleOrdenCompra _lineaEditando  = new();
+
+    private string _filtroEstado  = string.Empty;
+    private string _busquedaProducto = string.Empty;
+
+    private bool _guardando;
+    private bool _mostrarModalLinea;
+    private bool _mostrarConfirm;
+
+    private string _msgLista   = string.Empty;
+    private bool   _errorLista;
+    private string _msgDetalle = string.Empty;
+    private bool   _errorDetalle;
+
+    // Confirmaciones
+    private string _confirmTitulo   = string.Empty;
+    private string _confirmMensaje  = string.Empty;
+    private string _confirmBtnClass = "btn-danger";
+    private string _confirmBtnTexto = "Confirmar";
+    private Func<Task>? _confirmAccion;
+    private DetalleOrdenCompra? _lineaAEliminar;
+
+    private IEnumerable<OrdenCompra> ListaFiltrada =>
+        string.IsNullOrEmpty(_filtroEstado)
+            ? _listaOC
+            : _listaOC.Where(x => x.Estado == _filtroEstado);
+
+    // ================================================================
+    // INIT
+    // ================================================================
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(Cargar(), CargarCatalogos());
+    }
+
+    private async Task Cargar()
+    {
+        _errorLista = false;
+        var r = await OCSvc.GetAllAsync();
+        if (r.IsSuccess) _listaOC = r.Data!;
+        else { _msgLista = r.ErrorMessage ?? "Error al cargar órdenes."; _errorLista = true; }
+    }
+
+    private async Task CargarCatalogos()
+    {
+        var rp = await ProveedorSvc.GetAllAsync();
+        if (rp.IsSuccess) _proveedores = rp.Data!;
+
+        var rb = await BodegaSvc.GetAllAsync();
+        if (rb.IsSuccess) _bodegas = rb.Data!;
+    }
+
+    // ================================================================
+    // NAVEGACIÓN
+    // ================================================================
+    private void NuevaOrden()
+    {
+        _oc = new OrdenCompra { UsuarioId = Session.UsuarioId };
+        _detalle.Clear();
+        _msgDetalle = string.Empty;
+        _vista = "detalle";
+    }
+
+    private async Task AbrirDetalle(OrdenCompra oc)
+    {
+        _oc = new OrdenCompra
+        {
+            Id              = oc.Id,
+            Numero          = oc.Numero,
+            Estado          = oc.Estado,
+            ProveedorId     = oc.ProveedorId,
+            ProveedorNombre = oc.ProveedorNombre,
+            NumeroFactura   = oc.NumeroFactura,
+            BodegaId        = oc.BodegaId,
+            BodegaNombre    = oc.BodegaNombre,
+            Observacion     = oc.Observacion,
+            UsuarioId       = oc.UsuarioId,
+            TotalImporte    = oc.TotalImporte,
+            FechaCreacion   = oc.FechaCreacion,
+            FechaRecepcion  = oc.FechaRecepcion
+        };
+        _msgDetalle = string.Empty;
+        await CargarDetalle();
+        _vista = "detalle";
+    }
+
+    private async Task VolverLista()
+    {
+        await Cargar();
+        _vista = "lista";
+    }
+
+    // ================================================================
+    // ENCABEZADO
+    // ================================================================
+    private async Task GuardarEncabezado()
+    {
+        _guardando = true;
+        _msgDetalle = string.Empty;
+        _errorDetalle = false;
+
+        if (_oc.Id == 0)
+        {
+            _oc.UsuarioId = Session.UsuarioId;
+            var r = await OCSvc.CrearAsync(_oc);
+            if (r.IsSuccess)
+            {
+                _oc.Id     = r.Data.Id;
+                _oc.Numero = r.Data.Numero;
+                _oc.Estado = "PENDIENTE";
+                _msgDetalle = $"Orden {_oc.Numero} creada.";
+            }
+            else { _msgDetalle = r.ErrorMessage ?? "Error al crear."; _errorDetalle = true; }
+        }
+        else
+        {
+            var r = await OCSvc.ActualizarAsync(_oc);
+            if (r.IsSuccess) _msgDetalle = "Encabezado actualizado.";
+            else { _msgDetalle = r.ErrorMessage ?? "Error al actualizar."; _errorDetalle = true; }
+        }
+
+        _guardando = false;
+    }
+
+    // ================================================================
+    // DETALLE
+    // ================================================================
+    private async Task CargarDetalle()
+    {
+        if (_oc.Id == 0) return;
+        var r = await OCSvc.GetDetalleAsync(_oc.Id);
+        if (r.IsSuccess) _detalle = r.Data!;
+    }
+
+    private void AbrirAgregarLinea()
+    {
+        _lineaEditando = new DetalleOrdenCompra { OrdenCompraId = _oc.Id };
+        _busquedaProducto = string.Empty;
+        _productosBusqueda.Clear();
+        _mostrarModalLinea = true;
+    }
+
+    private void EditarLinea(DetalleOrdenCompra d)
+    {
+        _lineaEditando = new DetalleOrdenCompra
+        {
+            Id            = d.Id,
+            OrdenCompraId = d.OrdenCompraId,
+            ProductoId    = d.ProductoId,
+            ProductoNombre = d.ProductoNombre,
+            ProductoCodigo = d.ProductoCodigo,
+            Cantidad      = d.Cantidad,
+            CostoUnitario = d.CostoUnitario
+        };
+        _busquedaProducto = $"{d.ProductoCodigo} - {d.ProductoNombre}";
+        _productosBusqueda.Clear();
+        _mostrarModalLinea = true;
+    }
+
+    private void CerrarModalLinea()
+    {
+        _mostrarModalLinea = false;
+        _productosBusqueda.Clear();
+    }
+
+    private async Task BuscarProducto(ChangeEventArgs e)
+    {
+        var termino = e.Value?.ToString() ?? string.Empty;
+        _busquedaProducto = termino;
+
+        if (termino.Length < 2) { _productosBusqueda.Clear(); return; }
+
+        var r = await ProductoSvc.SearchAsync(termino);
+        if (r.IsSuccess) _productosBusqueda = r.Data ?? new();
+    }
+
+    private void SeleccionarProducto(Producto p)
+    {
+        _lineaEditando.ProductoId     = p.Id;
+        _lineaEditando.ProductoNombre = p.Nombre;
+        _lineaEditando.ProductoCodigo = p.Codigo;
+        _lineaEditando.UnidadAbreviatura = string.Empty;
+        if (_lineaEditando.CostoUnitario == 0 && p.CostoPromedio > 0)
+            _lineaEditando.CostoUnitario = p.CostoPromedio;
+        _busquedaProducto = $"{p.Codigo} - {p.Nombre}";
+        _productosBusqueda.Clear();
+    }
+
+    private async Task GuardarLinea()
+    {
+        if (_lineaEditando.ProductoId == 0)
+        { _msgDetalle = "Seleccione un producto."; _errorDetalle = true; return; }
+
+        _guardando = true;
+        _msgDetalle = string.Empty;
+
+        var r = await OCSvc.AgregarDetalleAsync(_lineaEditando);
+        if (r.IsSuccess)
+        {
+            _mostrarModalLinea = false;
+            await CargarDetalle();
+        }
+        else { _msgDetalle = r.ErrorMessage ?? "Error al guardar línea."; _errorDetalle = true; }
+
+        _guardando = false;
+    }
+
+    // ================================================================
+    // CONFIRMACIONES
+    // ================================================================
+    private void ConfirmarEliminarLinea(DetalleOrdenCompra d)
+    {
+        _lineaAEliminar = d;
+        _confirmTitulo   = "Eliminar línea";
+        _confirmMensaje  = $"¿Eliminar {d.ProductoNombre} ({d.Cantidad:N4}) de la orden?";
+        _confirmBtnClass = "btn-danger";
+        _confirmBtnTexto = "Eliminar";
+        _confirmAccion   = EliminarLineaConfirmado;
+        _mostrarConfirm  = true;
+    }
+
+    private async Task EliminarLineaConfirmado()
+    {
+        if (_lineaAEliminar == null) return;
+        var r = await OCSvc.EliminarDetalleAsync(_lineaAEliminar.Id);
+        if (r.IsSuccess) { await CargarDetalle(); }
+        else { _msgDetalle = r.ErrorMessage ?? "Error."; _errorDetalle = true; }
+        _lineaAEliminar = null;
+    }
+
+    private void ConfirmarAnular()
+    {
+        _confirmTitulo   = "Anular Orden de Compra";
+        _confirmMensaje  = $"¿Anular la orden {_oc.Numero}? Esta acción no se puede deshacer.";
+        _confirmBtnClass = "btn-danger";
+        _confirmBtnTexto = "Anular";
+        _confirmAccion   = AnularConfirmado;
+        _mostrarConfirm  = true;
+    }
+
+    private async Task AnularConfirmado()
+    {
+        var r = await OCSvc.AnularAsync(_oc.Id);
+        if (r.IsSuccess) { _oc.Estado = "ANULADA"; _msgDetalle = "Orden anulada."; }
+        else { _msgDetalle = r.ErrorMessage ?? "Error."; _errorDetalle = true; }
+    }
+
+    private void ConfirmarRecibir()
+    {
+        _confirmTitulo   = "Recibir Orden de Compra";
+        _confirmMensaje  = $"¿Confirmar recepción de {_oc.Numero}? Se registrará el ingreso al inventario y se actualizarán los costos promedio.";
+        _confirmBtnClass = "btn-success";
+        _confirmBtnTexto = "Sí, recibir";
+        _confirmAccion   = RecibirConfirmado;
+        _mostrarConfirm  = true;
+    }
+
+    private async Task RecibirConfirmado()
+    {
+        var r = await OCSvc.RecibirAsync(_oc.Id, Session.UsuarioId);
+        if (r.IsSuccess)
+        {
+            _oc.Estado = "RECIBIDA";
+            _msgDetalle = $"Orden {_oc.Numero} recibida. Inventario actualizado.";
+            _errorDetalle = false;
+        }
+        else { _msgDetalle = r.ErrorMessage ?? "Error al recibir."; _errorDetalle = true; }
+    }
+
+    private async Task EjecutarConfirm()
+    {
+        _mostrarConfirm = false;
+        if (_confirmAccion != null)
+            await _confirmAccion();
+    }
+
+    // ================================================================
+    // HELPERS
+    // ================================================================
+    private static string BadgeClass(string estado) => estado switch
+    {
+        "PENDIENTE" => "badge-warning",
+        "RECIBIDA"  => "badge-success",
+        "ANULADA"   => "badge-danger",
+        _           => "badge-secondary"
+    };
+}

@@ -1,0 +1,407 @@
+@page "/ventas/historial"
+@inject FacturaService FacturaSvc
+@inject ClienteService ClienteSvc
+@inject ProductoService ProductoSvc
+@inject Pos.Web.Core.SessionContext Session
+
+<PageTitle>Historial de Ventas</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Historial de Ventas</div>
+        <div class="page-subtitle">Consulta de facturas por período, cliente o producto</div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<!-- Filtros -->
+<div class="card mb-3">
+    <div class="card-body">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr auto;gap:12px;align-items:end">
+            <div class="form-group" style="margin-bottom:0">
+                <label>Desde</label>
+                <input type="date" class="form-control" @bind="_desde" />
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+                <label>Hasta</label>
+                <input type="date" class="form-control" @bind="_hasta" />
+            </div>
+            <!-- Cliente autocomplete -->
+            <div class="form-group" style="margin-bottom:0;position:relative">
+                <label>Cliente</label>
+                <input class="form-control" placeholder="Buscar cliente…"
+                      value="@_clienteTexto"
+                       @oninput="BuscarClientesAsync" />
+                @if (_clientesSugeridos.Count > 0)
+                {
+                    <div class="autocomplete-dropdown">
+                        @foreach (var c in _clientesSugeridos)
+                        {
+                            var cc = c;
+                            <div class="autocomplete-item" @onclick="() => SeleccionarCliente(cc)">
+                                <strong>@cc.NombreCompleto</strong>
+                                <small class="text-muted ms-2">@cc.Identificacion</small>
+                            </div>
+                        }
+                        <div class="autocomplete-item text-muted" @onclick="LimpiarCliente"
+                             style="font-style:italic">Limpiar filtro</div>
+                    </div>
+                }
+            </div>
+            <!-- Producto autocomplete -->
+            <div class="form-group" style="margin-bottom:0;position:relative">
+                <label>Producto</label>
+                <input class="form-control" placeholder="Buscar producto…"
+                      value="@_productoTexto"
+                       @oninput="BuscarProductosAsync" />
+                @if (_productosSugeridos.Count > 0)
+                {
+                    <div class="autocomplete-dropdown">
+                        @foreach (var p in _productosSugeridos)
+                        {
+                            var pp = p;
+                            <div class="autocomplete-item" @onclick="() => SeleccionarProducto(pp)">
+                                <strong>@pp.Nombre</strong>
+                                <small class="text-muted ms-2">@pp.Codigo</small>
+                            </div>
+                        }
+                        <div class="autocomplete-item text-muted" @onclick="LimpiarProducto"
+                             style="font-style:italic">Limpiar filtro</div>
+                    </div>
+                }
+            </div>
+            <!-- Origen -->
+            <div class="form-group" style="margin-bottom:0">
+                <label>Origen</label>
+                <select class="form-control" @bind="_origen">
+                    <option value="">Todos</option>
+                    <option value="DIRECTA">DIRECTA</option>
+                    <option value="PEDIDO">PEDIDO</option>
+                    <option value="POS">POS</option>
+                </select>
+            </div>
+            <button class="btn btn-primary" @onclick="Consultar" disabled="@_cargando"
+                    style="white-space:nowrap">
+                @(_cargando ? "Consultando…" : "Consultar")
+            </button>
+        </div>
+        @if (_clienteSeleccionado != null || _productoSeleccionado != null)
+        {
+            <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+                @if (_clienteSeleccionado != null)
+                {
+                    <span class="badge badge-primary" style="cursor:pointer" @onclick="LimpiarCliente">
+                        Cliente: @_clienteSeleccionado.NombreCompleto ✕
+                    </span>
+                }
+                @if (_productoSeleccionado != null)
+                {
+                    <span class="badge badge-primary" style="cursor:pointer" @onclick="LimpiarProducto">
+                        Producto: @_productoSeleccionado.Nombre ✕
+                    </span>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+<!-- Tabla -->
+<div class="card">
+    <div class="card-body p-0">
+        <table class="table table-hover mb-0">
+            <thead>
+                <tr>
+                    <th>Doc. Interno</th>
+                    <th>N° Fiscal</th>
+                    <th>Fecha</th>
+                    <th>Cliente</th>
+                    <th>Origen</th>
+                    <th>Forma Pago</th>
+                    <th style="text-align:right">Total</th>
+                    <th style="text-align:right">Saldo</th>
+                    <th>Estado</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var f in ListaPaginada)
+                {
+                    var ff = f;
+                    <tr style="cursor:pointer" @ondblclick="() => AbrirDetalle(ff)"
+                        title="Doble clic para ver detalle">
+                        <td><strong style="font-family:monospace;color:var(--primary)">@f.DocNumero</strong></td>
+                        <td style="font-size:12px;color:var(--text-muted)">
+                            @(f.NumeroFactura != f.DocNumero ? f.NumeroFactura : "—")
+                        </td>
+                        <td>@f.FechaEmision.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@f.ClienteNombre</td>
+                        <td><span class="badge @BadgeOrigen(f.Origen)">@f.Origen</span></td>
+                        <td>
+                            @f.FormaPago
+                            @if (f.TipoPago == "CREDITO")
+                            {
+                                <span class="badge badge-warning" style="font-size:10px;margin-left:4px">CRÉDITO</span>
+                            }
+                        </td>
+                        <td style="text-align:right;font-weight:600">$@f.Total.ToString("N2")</td>
+                        <td style="text-align:right;color:@(f.SaldoPendiente>0?"var(--danger)":"var(--text-muted)")">
+                            @(f.SaldoPendiente > 0 ? "$" + f.SaldoPendiente.ToString("N2") : "—")
+                        </td>
+                        <td><span class="badge @BadgeEstado(f.Estado)">@f.Estado</span></td>
+                    </tr>
+                }
+                @if (_lista.Count == 0)
+                {
+                    <tr>
+                        <td colspan="8" style="text-align:center;color:var(--text-muted);padding:32px">
+                            Sin facturas en el período. Use los filtros y pulse Consultar.
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_lista.Count > 0)
+    {
+        <Paginador Total="@_lista.Count" @bind-Pagina="_pagina" @bind-TamanoPagina="_tamano" />
+        <div class="card-footer">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <div style="font-size:13px;color:var(--text-muted)">
+                    Total: <strong>@_lista.Count</strong> &nbsp;|&nbsp;
+                    Emitidas: <strong>@_lista.Count(x => x.Estado == "EMITIDA")</strong> &nbsp;|&nbsp;
+                    Anuladas: <strong>@_lista.Count(x => x.Estado == "ANULADA")</strong>
+                    &nbsp;<em style="font-size:11px">(doble clic en una fila para ver detalle)</em>
+                </div>
+                <div style="font-size:17px;font-weight:700">
+                    TOTAL PERÍODO: $@_lista.Where(x => x.Estado == "EMITIDA").Sum(x => x.Total).ToString("N2")
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<!-- MODAL: Detalle de factura -->
+@if (_mostrarDetalle && _facturaDetalle != null)
+{
+    <div class="modal-overlay" @onclick="() => _mostrarDetalle = false">
+        <div class="modal-box" style="max-width:760px" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <span>Detalle — @_facturaDetalle.NumeroFactura</span>
+                <button class="modal-close" @onclick="() => _mostrarDetalle = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <!-- Info cabecera -->
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px">
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">CLIENTE</div>
+                        <div style="font-weight:600">@_facturaDetalle.ClienteNombre</div>
+                        <small class="text-muted">@_facturaDetalle.ClienteIdentificacion</small>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">FECHA</div>
+                        <div>@_facturaDetalle.FechaEmision.ToString("dd/MM/yyyy HH:mm")</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">FORMA / TIPO PAGO</div>
+                        <div>@_facturaDetalle.FormaPago / @_facturaDetalle.TipoPago</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">USUARIO</div>
+                        <div>@_facturaDetalle.UsuarioNombre</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">ORIGEN</div>
+                        <span class="badge @BadgeOrigen(_facturaDetalle.Origen)">@_facturaDetalle.Origen</span>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">ESTADO</div>
+                        <span class="badge @BadgeEstado(_facturaDetalle.Estado)">@_facturaDetalle.Estado</span>
+                    </div>
+                </div>
+
+                <!-- Detalle productos -->
+                <table class="table table-sm">
+                    <thead>
+                        <tr>
+                            <th>Producto</th>
+                            <th style="text-align:right">Cant.</th>
+                            <th style="text-align:right">Precio</th>
+                            <th style="text-align:right">Desc.</th>
+                            <th style="text-align:right">IVA</th>
+                            <th style="text-align:right">Total</th>
+                            <th style="text-align:right">Utilidad</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _detalleModal)
+                        {
+                            <tr>
+                                <td>
+                                    <div>@d.ProductoNombre</div>
+                                    <small class="text-muted">@d.ProductoCodigo</small>
+                                </td>
+                                <td style="text-align:right">@d.Cantidad.ToString("N2")</td>
+                                <td style="text-align:right">$@d.PrecioUnitario.ToString("N2")</td>
+                                <td style="text-align:right">$@d.ValorDescuento.ToString("N2")</td>
+                                <td style="text-align:right">$@d.ValorImpuesto.ToString("N2")</td>
+                                <td style="text-align:right">$@d.Total.ToString("N2")</td>
+                                <td style="text-align:right;color:@(d.UtilidadBruta>=0?"var(--success)":"var(--danger)")">
+                                    $@d.UtilidadBruta.ToString("N2")
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr style="font-weight:700;background:var(--border)">
+                            <td colspan="5" style="text-align:right">TOTAL:</td>
+                            <td style="text-align:right">$@_facturaDetalle.Total.ToString("N2")</td>
+                            <td style="text-align:right;color:var(--success)">
+                                $@_detalleModal.Sum(d => d.UtilidadBruta).ToString("N2")
+                            </td>
+                        </tr>
+                    </tfoot>
+                </table>
+
+                @if (!string.IsNullOrEmpty(_facturaDetalle.Observacion))
+                {
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:8px">
+                        Obs: @_facturaDetalle.Observacion
+                    </div>
+                }
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _mostrarDetalle = false">Cerrar</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // ── listas
+    private List<Factura>        _lista        = new();
+    private List<DetalleFactura> _detalleModal = new();
+    private Factura?             _facturaDetalle;
+
+    // ── paginación
+    private int _pagina = 1;
+    private int _tamano = 25;
+    private IEnumerable<Factura> ListaPaginada =>
+        _lista.Skip((_pagina - 1) * _tamano).Take(_tamano);
+
+    // ── filtros de fecha / origen
+    private DateTime _desde  = DateTime.Today;
+    private DateTime _hasta  = DateTime.Today;
+    private string   _origen = string.Empty;
+
+    // ── autocomplete cliente
+    private string          _clienteTexto      = string.Empty;
+    private List<Cliente>   _clientesSugeridos = new();
+    private Cliente?        _clienteSeleccionado;
+
+    // ── autocomplete producto
+    private string          _productoTexto      = string.Empty;
+    private List<Producto>  _productosSugeridos = new();
+    private Producto?       _productoSeleccionado;
+
+    // ── estado UI
+    private bool   _cargando;
+    private bool   _mostrarDetalle;
+    private string _msg   = string.Empty;
+    private bool   _error;
+
+    // ── consulta principal
+    private async Task Consultar()
+    {
+        _cargando = true;
+        _msg      = string.Empty;
+        StateHasChanged();
+
+        var r = await FacturaSvc.GetAllAsync(
+            _desde,
+            _hasta,
+            string.IsNullOrEmpty(_origen) ? null : _origen,
+            _clienteSeleccionado?.Id,
+            _productoSeleccionado?.Id);
+
+        _cargando = false;
+
+        if (r.IsSuccess) { _lista = r.Data!; _pagina = 1; }
+        else { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    // ── detalle al doble clic
+    private async Task AbrirDetalle(Factura f)
+    {
+        _facturaDetalle = f;
+        var r = await FacturaSvc.GetDetalleAsync(f.Id);
+        if (r.IsSuccess) _detalleModal = r.Data!;
+        _mostrarDetalle = true;
+    }
+
+    // ── autocomplete clientes
+    private async Task BuscarClientesAsync(ChangeEventArgs e)
+    {
+        _clienteTexto = e.Value?.ToString() ?? string.Empty;
+        _clienteSeleccionado = null;
+        if (_clienteTexto.Length < 2) { _clientesSugeridos.Clear(); return; }
+        var r = await ClienteSvc.SearchAsync(_clienteTexto);
+        _clientesSugeridos = r.IsSuccess ? r.Data!.Take(8).ToList() : new();
+    }
+
+    private void SeleccionarCliente(Cliente c)
+    {
+        _clienteSeleccionado = c;
+        _clienteTexto        = c.NombreCompleto;
+        _clientesSugeridos.Clear();
+    }
+
+    private void LimpiarCliente()
+    {
+        _clienteSeleccionado = null;
+        _clienteTexto        = string.Empty;
+        _clientesSugeridos.Clear();
+    }
+
+    // ── autocomplete productos
+    private async Task BuscarProductosAsync(ChangeEventArgs e)
+    {
+        _productoTexto = e.Value?.ToString() ?? string.Empty;
+        _productoSeleccionado = null;
+        if (_productoTexto.Length < 2) { _productosSugeridos.Clear(); return; }
+        var r = await ProductoSvc.SearchAsync(_productoTexto);
+        _productosSugeridos = r.IsSuccess ? r.Data!.Take(8).ToList() : new();
+    }
+
+    private void SeleccionarProducto(Producto p)
+    {
+        _productoSeleccionado = p;
+        _productoTexto        = p.Nombre;
+        _productosSugeridos.Clear();
+    }
+
+    private void LimpiarProducto()
+    {
+        _productoSeleccionado = null;
+        _productoTexto        = string.Empty;
+        _productosSugeridos.Clear();
+    }
+
+    // ── helpers de badge
+    private static string BadgeOrigen(string origen) => origen switch
+    {
+        "POS"     => "badge-primary",
+        "DIRECTA" => "badge-secondary",
+        "PEDIDO"  => "badge-warning",
+        _         => "badge-secondary"
+    };
+
+    private static string BadgeEstado(string estado) => estado switch
+    {
+        "EMITIDA" => "badge-success",
+        "ANULADA" => "badge-danger",
+        _         => "badge-secondary"
+    };
+}

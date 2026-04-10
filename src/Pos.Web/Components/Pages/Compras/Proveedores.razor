@@ -1,0 +1,237 @@
+@page "/compras/proveedores"
+@using global::Compras.Application.Services
+@using global::Compras.Domain.Compras
+@inject ProveedorService ProveedorSvc
+@inject SessionContext Session
+@inject IPlanCuentasRepository PlanCuentasRepo
+
+<PageTitle>Proveedores</PageTitle>
+
+<div class="page-header">
+    <h2>Proveedores</h2>
+    <button class="btn btn-primary" @onclick="NuevoProveedor">+ Nuevo</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (!string.IsNullOrEmpty(_ok))
+{
+    <div class="alert alert-success">@_ok</div>
+}
+
+<table class="table table-hover">
+    <thead>
+        <tr>
+            <th>Nombre</th>
+            <th>RUC</th>
+            <th>Teléfono</th>
+            <th>Email</th>
+            <th>Dirección</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var p in _lista)
+        {
+            <tr>
+                <td>@p.Nombre</td>
+                <td>@p.RUC</td>
+                <td>@p.Telefono</td>
+                <td>@p.Email</td>
+                <td>@p.Direccion</td>
+                <td>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="() => EditarProveedor(p)">Editar</button>
+                    <button class="btn btn-sm btn-outline-danger"  @onclick="() => ConfirmarEliminar(p)">Eliminar</button>
+                </td>
+            </tr>
+        }
+        @if (_lista.Count == 0)
+        {
+            <tr><td colspan="6" class="text-center text-muted">Sin registros</td></tr>
+        }
+    </tbody>
+</table>
+
+@if (_mostrarModal)
+{
+    <div class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <span>@(_editando.Id == 0 ? "Nuevo Proveedor" : "Editar Proveedor")</span>
+                <button class="modal-close" @onclick="CerrarModal">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Nombre *</label>
+                    <input class="form-control" @bind="_editando.Nombre" placeholder="Razón social o nombre comercial" />
+                </div>
+                <div class="form-group">
+                    <label>RUC *</label>
+                    <input class="form-control" @bind="_editando.RUC" placeholder="RUC / Cédula" />
+                </div>
+                <div class="form-group">
+                    <label>Teléfono</label>
+                    <input class="form-control" @bind="_editando.Telefono" />
+                </div>
+                <div class="form-group">
+                    <label>Email</label>
+                    <input class="form-control" @bind="_editando.Email" type="email" />
+                </div>
+                <div class="form-group">
+                    <label>Dirección</label>
+                    <input class="form-control" @bind="_editando.Direccion" />
+                </div>
+
+                <!-- CUENTA CONTABLE -->
+                <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+                    <label class="form-label">Cuenta Contable</label>
+                    <select class="form-control" @bind="_fCuentaIdStr">
+                        <option value="">— Sin cuenta vinculada —</option>
+                        @foreach (var c in _cuentas)
+                        {
+                            <option value="@c.Id">@c.Codigo — @c.Nombre</option>
+                        }
+                    </select>
+                    @if (!string.IsNullOrEmpty(_fCuentaIdStr))
+                    {
+                        var sel = _cuentas.FirstOrDefault(c => c.Id.ToString() == _fCuentaIdStr);
+                        @if (sel != null)
+                        {
+                            <div style="font-size:11px;color:var(--text-muted);margin-top:4px">
+                                Tipo: <strong>@sel.Tipo</strong> &nbsp;·&nbsp; Naturaleza: <strong>@sel.Naturaleza</strong>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CerrarModal">Cancelar</button>
+                <button class="btn btn-primary" @onclick="GuardarProveedor" disabled="@_guardando">
+                    @(_guardando ? "Guardando..." : "Guardar")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_mostrarConfirmar)
+{
+    <div class="modal-overlay">
+        <div class="modal-box" style="max-width:420px">
+            <div class="modal-header">
+                <span>Confirmar eliminación</span>
+                <button class="modal-close" @onclick="() => _mostrarConfirmar = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <p>¿Eliminar el proveedor <strong>@_eliminar?.Nombre</strong>?</p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _mostrarConfirmar = false">No</button>
+                <button class="btn btn-danger" @onclick="EliminarConfirmado">Sí, eliminar</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<Proveedor> _lista = new();
+    private Proveedor _editando = new();
+    private Proveedor? _eliminar;
+    private bool _mostrarModal;
+    private bool _mostrarConfirmar;
+    private bool _guardando;
+    private string _error = string.Empty;
+    private string _ok    = string.Empty;
+
+    // Cuenta contable
+    private string _fCuentaIdStr = "";
+    private List<CuentaContable> _cuentas = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Cargar();
+        _cuentas = await PlanCuentasRepo.GetAllAsync(activo: true);
+    }
+
+    private async Task Cargar()
+    {
+        _error = string.Empty;
+        var r = await ProveedorSvc.GetAllAsync();
+        if (r.IsSuccess) _lista = r.Data!;
+        else _error = r.ErrorMessage ?? "Error al cargar proveedores.";
+    }
+
+    private void NuevoProveedor()
+    {
+        _editando = new Proveedor();
+        _mostrarModal = true;
+        _error = _ok = string.Empty;
+        _fCuentaIdStr = "";
+    }
+
+    private void EditarProveedor(Proveedor p)
+    {
+        _editando = new Proveedor
+        {
+            Id               = p.Id,
+            Nombre           = p.Nombre,
+            RUC              = p.RUC,
+            Telefono         = p.Telefono,
+            Email            = p.Email,
+            Direccion        = p.Direccion,
+            Activo           = p.Activo,
+            CuentaContableId = p.CuentaContableId
+        };
+        _mostrarModal = true;
+        _error = _ok = string.Empty;
+        _fCuentaIdStr = p.CuentaContableId?.ToString() ?? "";
+    }
+
+    private void CerrarModal()
+    {
+        _mostrarModal = false;
+        _error = _ok = string.Empty;
+    }
+
+    private async Task GuardarProveedor()
+    {
+        _guardando = true;
+        _error = _ok = string.Empty;
+
+        _editando.CuentaContableId = string.IsNullOrEmpty(_fCuentaIdStr) ? null : int.Parse(_fCuentaIdStr);
+
+        if (_editando.Id == 0)
+        {
+            var r = await ProveedorSvc.CrearAsync(_editando);
+            if (r.IsSuccess) { _ok = "Proveedor creado correctamente."; _mostrarModal = false; await Cargar(); }
+            else _error = r.ErrorMessage ?? "Error al crear proveedor.";
+        }
+        else
+        {
+            var r = await ProveedorSvc.ActualizarAsync(_editando);
+            if (r.IsSuccess) { _ok = "Proveedor actualizado correctamente."; _mostrarModal = false; await Cargar(); }
+            else _error = r.ErrorMessage ?? "Error al actualizar proveedor.";
+        }
+
+        _guardando = false;
+    }
+
+    private void ConfirmarEliminar(Proveedor p)
+    {
+        _eliminar = p;
+        _mostrarConfirmar = true;
+    }
+
+    private async Task EliminarConfirmado()
+    {
+        _mostrarConfirmar = false;
+        if (_eliminar == null) return;
+
+        var r = await ProveedorSvc.EliminarAsync(_eliminar.Id);
+        if (r.IsSuccess) { _ok = "Proveedor eliminado."; await Cargar(); }
+        else _error = r.ErrorMessage ?? "Error al eliminar proveedor.";
+        _eliminar = null;
+    }
+}

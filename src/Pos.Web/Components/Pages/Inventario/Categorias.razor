@@ -1,0 +1,141 @@
+@page "/inventario/categorias"
+@inject CategoriaService CategoriaService
+
+<PageTitle>Categorías — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Categorías de Productos</div>
+        <div class="page-subtitle">Total: @categorias.Count categorías</div>
+    </div>
+    <button class="btn btn-primary" @onclick="Nueva">+ Nueva Categoría</button>
+</div>
+
+<div class="content-grid @(!panelVisible ? "no-panel" : "")">
+
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Nombre</th>
+                            <th>Descripción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in categorias)
+                        {
+                            <tr class="@(seleccionada?.Id == c.Id ? "selected" : "")"
+                                @onclick="() => Seleccionar(c)">
+                                <td>@c.Id</td>
+                                <td>@c.Nombre</td>
+                                <td class="text-muted">@c.Descripcion</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (panelVisible)
+    {
+        <div class="side-panel">
+            <div class="card">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(esNuevo ? "Nueva Categoría" : "Editar Categoría")</div>
+
+                    <div class="form-group">
+                        <label class="form-label">Nombre</label>
+                        <input class="form-control" @bind="fNombre" />
+                    </div>
+                    <div class="form-group" style="margin-bottom:20px">
+                        <label class="form-label">Descripción</label>
+                        <textarea class="form-control" @bind="fDescripcion"></textarea>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert-danger">@errorMsg</div>
+                    }
+
+                    <div style="display:flex;gap:8px">
+                        <button class="btn btn-primary" @onclick="GuardarAsync" disabled="@cargando">💾 Guardar</button>
+                        @if (!esNuevo)
+                        {
+                            <button class="btn btn-danger" @onclick="EliminarAsync" disabled="@cargando">🗑 Eliminar</button>
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (cargando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Categoria> categorias = new();
+    private Categoria?      seleccionada;
+    private bool panelVisible, esNuevo, cargando;
+    private string errorMsg = "", fNombre = "", fDescripcion = "";
+    private int    fId;
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        var r = await CategoriaService.GetAllAsync();
+        if (r.IsSuccess) categorias = r.Data!;
+    }
+
+    private void Seleccionar(Categoria c)
+    {
+        seleccionada = c; esNuevo = false; panelVisible = true; errorMsg = "";
+        fId = c.Id; fNombre = c.Nombre; fDescripcion = c.Descripcion;
+    }
+
+    private void Nueva()
+    {
+        seleccionada = null; esNuevo = true; panelVisible = true; errorMsg = "";
+        fId = 0; fNombre = ""; fDescripcion = "";
+    }
+
+    private async Task GuardarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var cat = new Categoria { Id = fId, Nombre = fNombre.Trim(), Descripcion = fDescripcion.Trim() };
+        if (esNuevo)
+        {
+            var rc = await CategoriaService.CrearAsync(cat);
+            cargando = false;
+            if (!rc.IsSuccess) { errorMsg = rc.ErrorMessage ?? "Error al guardar."; return; }
+        }
+        else
+        {
+            var ru = await CategoriaService.ActualizarAsync(cat);
+            cargando = false;
+            if (!ru.IsSuccess) { errorMsg = ru.ErrorMessage ?? "Error al guardar."; return; }
+        }
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private async Task EliminarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var r = await CategoriaService.EliminarAsync(fId);
+        cargando = false;
+        if (!r.IsSuccess) { errorMsg = r.ErrorMessage ?? "Error al eliminar."; return; }
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private void Cancelar() { panelVisible = false; seleccionada = null; }
+}

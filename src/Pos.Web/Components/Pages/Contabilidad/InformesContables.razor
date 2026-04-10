@@ -1,0 +1,662 @@
+@page "/contabilidad/informes"
+@inherits InformesContablesViewModel
+
+<div class="page-header">
+    <div>
+        <div class="page-title">📊 Informes Contables</div>
+        <div class="page-subtitle">Balance, Estado de Resultados, Libro Mayor y Diario</div>
+    </div>
+    <button class="btn btn-secondary btn-sm" @onclick="ExportarExcelAsync"
+            disabled="@(_cargando)">
+        📥 Excel
+    </button>
+</div>
+
+@* ── Pestañas de informes ─────────────────────────────────── *@
+<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px">
+    @foreach (var tab in new[]
+    {
+        ("saldos",         "📋 Saldos"),
+        ("mayor",          "📒 Libro Mayor"),
+        ("diario",         "📓 Libro Diario"),
+        ("balance",        "🏦 Balance Gral."),
+        ("resultados",     "💹 Edo. Resultados"),
+        ("balance-cmp",    "⚖ Bal. Comparativo"),
+        ("resultados-cmp", "📈 Res. Comparativo"),
+    })
+    {
+        <button class="btn btn-sm @(_tabActiva == tab.Item1 ? "btn-primary" : "btn-secondary")"
+                @onclick="() => CambiarTab(tab.Item1)">
+            @tab.Item2
+        </button>
+    }
+</div>
+
+@* ── Barra de filtros ─────────────────────────────────────── *@
+<div class="filters-bar" style="flex-wrap:wrap;gap:8px;margin-bottom:12px">
+
+    @* Fechas para saldos / diario / mayor / resultados *@
+    @if (_tabActiva is "saldos" or "mayor" or "diario" or "resultados")
+    {
+        <span class="filter-label">Desde:</span>
+        <input type="date" class="form-control" style="width:140px"
+               @bind="_desde" @bind:format="yyyy-MM-dd" />
+        <span class="filter-label">Hasta:</span>
+        <input type="date" class="form-control" style="width:140px"
+               @bind="_hasta" @bind:format="yyyy-MM-dd" />
+    }
+
+    @* Balance general: solo "Al cierre de" *@
+    @if (_tabActiva == "balance")
+    {
+        <span class="filter-label">Al cierre de:</span>
+        <input type="date" class="form-control" style="width:140px"
+               @bind="_hastaBalance" @bind:format="yyyy-MM-dd" />
+    }
+
+    @* Comparativos: dos pares de fechas *@
+    @if (_tabActiva is "balance-cmp" or "resultados-cmp")
+    {
+        @if (_tabActiva == "resultados-cmp")
+        {
+            <span class="filter-label" style="font-size:11px;font-weight:700;color:var(--primary)">ACTUAL →</span>
+            <input type="date" class="form-control" style="width:130px"
+                   @bind="_desdeComp" @bind:format="yyyy-MM-dd" />
+        }
+        <span class="filter-label">@(_tabActiva == "balance-cmp" ? "Al:" : "")</span>
+        <input type="date" class="form-control" style="width:130px"
+               @bind="_hastaComp" @bind:format="yyyy-MM-dd" />
+
+        @if (_tabActiva == "resultados-cmp")
+        {
+            <span class="filter-label" style="font-size:11px;font-weight:700;color:var(--danger,#c00)">ANTERIOR →</span>
+            <input type="date" class="form-control" style="width:130px"
+                   @bind="_desdeAnt" @bind:format="yyyy-MM-dd" />
+        }
+        else
+        {
+            <span class="filter-label" style="color:gray">vs.</span>
+        }
+        <input type="date" class="form-control" style="width:130px"
+               @bind="_hastaAnt" @bind:format="yyyy-MM-dd" />
+    }
+
+    @* Filtro cuenta para Saldos / Diario *@
+    @if (_tabActiva is "saldos" or "diario")
+    {
+        <button class="btn btn-secondary btn-sm" @onclick="() => AbrirModalCuenta(false)">
+            🔍 @(_cuentaFiltroId.HasValue
+                  ? cuentas.FirstOrDefault(c => c.Id == _cuentaFiltroId)?.Codigo ?? "Cuenta"
+                  : "Todas las cuentas")
+        </button>
+        @if (_cuentaFiltroId.HasValue)
+        {
+            <button class="btn btn-danger btn-sm" @onclick="LimpiarCuentaFiltro">✕</button>
+        }
+    }
+
+    @* Selector de cuenta para Libro Mayor *@
+    @if (_tabActiva == "mayor")
+    {
+        <button class="btn btn-secondary btn-sm" @onclick="() => AbrirModalCuenta(true)">
+            🔍 @(_cuentaMayorSel != null
+                  ? $"[{_cuentaMayorSel.Codigo}] {_cuentaMayorSel.Nombre}"
+                  : "Seleccionar cuenta...")
+        </button>
+    }
+
+    <button class="btn btn-primary btn-sm" @onclick="ConsultarAsync">🔍 Consultar</button>
+</div>
+
+@* ── Mensajes ─────────────────────────────────────────────── *@
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger py-2">@_error</div>
+}
+@if (_cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* 1. SALDOS DE CUENTA *@
+@* ══════════════════════════════════════════════════════════ *@
+@if (_tabActiva == "saldos" && !_cargando)
+{
+    <div class="card" style="padding:0;overflow:hidden;margin-top:8px">
+        <div style="padding:10px 14px;border-bottom:1px solid var(--border);
+                    display:flex;justify-content:space-between;align-items:center">
+            <strong>📋 Saldos de Cuenta</strong>
+            <span style="font-size:11px;font-weight:600;background:var(--border);
+                         color:var(--text-muted);padding:2px 10px;border-radius:10px">
+                @_saldos.Count cuenta(s)
+            </span>
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Código</th>
+                        <th>Cuenta</th>
+                        <th>Tipo</th>
+                        <th>Naturaleza</th>
+                        <th style="text-align:right">Debe</th>
+                        <th style="text-align:right">Haber</th>
+                        <th style="text-align:right">Saldo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var f in Paginar(_saldos))
+                    {
+                        <tr>
+                            <td style="font-size:12px;color:var(--text-muted)"><code>@f.CuentaCodigo</code></td>
+                            <td style="padding-left:@((f.Nivel-1)*14)px">@f.CuentaNombre</td>
+                            <td>
+                                <span style="font-size:11px;font-weight:700;color:@ColorTipo(f.Tipo)">
+                                    @IconoTipo(f.Tipo) @f.Tipo
+                                </span>
+                            </td>
+                            <td style="font-size:11px;color:var(--text-muted)">@f.Naturaleza</td>
+                            <td style="text-align:right">@f.TotalDebe.ToString("N2")</td>
+                            <td style="text-align:right">@f.TotalHaber.ToString("N2")</td>
+                            <td style="text-align:right;font-weight:700;
+                                        color:@(f.Saldo < 0 ? "var(--danger)" : "var(--text)")">
+                                @f.Saldo.ToString("N2")
+                            </td>
+                        </tr>
+                    }
+                    @if (!_saldos.Any())
+                    {
+                        <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text-muted)">Sin registros para el período seleccionado</td></tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="background:var(--surface-2);font-weight:700;border-top:2px solid var(--border)">
+                        <td colspan="4">TOTALES (@_saldos.Count cuentas)</td>
+                        <td style="text-align:right">@_saldos.Sum(x=>x.TotalDebe).ToString("N2")</td>
+                        <td style="text-align:right">@_saldos.Sum(x=>x.TotalHaber).ToString("N2")</td>
+                        <td style="text-align:right">@_saldos.Sum(x=>x.Saldo).ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+    @RenderPaginacion(_saldos.Count)
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* 2. LIBRO MAYOR *@
+@* ══════════════════════════════════════════════════════════ *@
+@if (_tabActiva == "mayor" && !_cargando)
+{
+    @if (_cuentaMayorSel != null)
+    {
+        <div style="background:linear-gradient(135deg,var(--primary-hover,#00a884),var(--primary,#00C9A7));
+                    color:#000;border-radius:8px;padding:12px 18px;margin-bottom:10px;margin-top:8px">
+            <strong>📒 Libro Mayor — [@_cuentaMayorSel.Codigo] @_cuentaMayorSel.Nombre</strong>
+            <span style="margin-left:16px;font-size:12px;opacity:.75">
+                @_desde.ToString("dd/MM/yyyy") al @_hasta.ToString("dd/MM/yyyy")
+            </span>
+        </div>
+    }
+
+    <div class="card" style="padding:0;overflow:hidden;margin-top:8px">
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Asiento</th>
+                        <th>Documento</th>
+                        <th>Evento</th>
+                        <th style="text-align:center">Lado</th>
+                        <th style="text-align:right">Monto</th>
+                        <th style="text-align:right">Saldo Acumul.</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @{
+                        var pagMayor = Paginar(_mayor);
+                        foreach (var f in pagMayor)
+                        {
+                            <tr>
+                                <td style="font-size:12px;color:var(--text-muted)">@f.Fecha.ToString("dd/MM/yyyy")</td>
+                                <td style="font-size:12px;color:var(--text-muted)"><code>#@f.AsientoId</code></td>
+                                <td>@f.NumeroDocumento</td>
+                                <td style="font-size:11px;color:var(--text-muted)">@f.TipoEvento</td>
+                                <td style="text-align:center">
+                                    <span style="font-size:11px;font-weight:700;
+                                          color:@(f.Lado=="DEBE"?"var(--primary)":"var(--danger)")">
+                                        @f.Lado
+                                    </span>
+                                </td>
+                                <td style="text-align:right">@f.Monto.ToString("N2")</td>
+                                <td style="text-align:right;font-weight:700;
+                                           color:@(f.SaldoAcumulado < 0 ? "var(--danger)" : "var(--text)")">
+                                    @f.SaldoAcumulado.ToString("N2")
+                                </td>
+                            </tr>
+                        }
+                    }
+                    @if (!_mayor.Any())
+                    {
+                        <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text-muted)">Seleccione una cuenta y presione Consultar</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    @if (_mayor.Any())
+    {
+        <div style="display:flex;justify-content:flex-end;margin-top:8px">
+            <div class="card" style="padding:10px 20px;font-size:13px">
+                <strong>Saldo final: </strong>
+                <span style="font-weight:700;font-size:15px;
+                             color:@(_mayor.Last().SaldoAcumulado < 0 ? "var(--danger)" : "var(--primary)")">
+                    $@_mayor.Last().SaldoAcumulado.ToString("N2")
+                </span>
+            </div>
+        </div>
+    }
+    @RenderPaginacion(_mayor.Count)
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* 3. LIBRO DIARIO *@
+@* ══════════════════════════════════════════════════════════ *@
+@if (_tabActiva == "diario" && !_cargando)
+{
+    <div class="card" style="padding:0;overflow:hidden;margin-top:8px">
+        <div style="padding:10px 14px;border-bottom:1px solid var(--border);
+                    display:flex;justify-content:space-between;align-items:center">
+            <strong>📓 Libro Diario</strong>
+            <span style="font-size:11px;font-weight:600;background:var(--border);
+                         color:var(--text-muted);padding:2px 10px;border-radius:10px">
+                @_diario.Select(x => x.AsientoId).Distinct().Count() asientos · @_diario.Count líneas
+            </span>
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Asiento</th>
+                        <th>Documento</th>
+                        <th>Evento / Descripción</th>
+                        <th>Cuenta</th>
+                        <th style="text-align:center">Lado</th>
+                        <th style="text-align:right">Monto</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @{
+                        int? lastAsientoId = null;
+                        foreach (var f in Paginar(_diario))
+                        {
+                            bool esNuevo = lastAsientoId != f.AsientoId;
+                            lastAsientoId = f.AsientoId;
+                            <tr style="@(esNuevo ? "border-top:2px solid var(--border)" : "")">
+                                <td style="font-size:12px;color:var(--text-muted)">@(esNuevo ? f.Fecha.ToString("dd/MM/yyyy") : "")</td>
+                                <td style="font-size:12px;color:var(--text-muted)">@(esNuevo ? $"#{f.AsientoId}" : "")</td>
+                                <td style="font-size:11px;color:var(--text-muted)">@(esNuevo ? f.NumeroDocumento : "")</td>
+                                <td style="font-size:11px;color:var(--text-muted)">@(esNuevo ? f.Descripcion : "")</td>
+                                <td>
+                                    <code style="font-size:11px;color:var(--primary)">@f.CuentaCodigo</code>
+                                    <span style="font-size:12px"> @f.CuentaNombre</span>
+                                </td>
+                                <td style="text-align:center">
+                                    <span style="font-size:11px;font-weight:700;
+                                          color:@(f.Lado=="DEBE"?"var(--primary)":"var(--danger)")">
+                                        @f.Lado
+                                    </span>
+                                </td>
+                                <td style="text-align:right">@f.Monto.ToString("N2")</td>
+                            </tr>
+                        }
+                    }
+                    @if (!_diario.Any())
+                    {
+                        <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text-muted)">Sin registros para el período seleccionado</td></tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="background:var(--surface-2);font-weight:700;border-top:2px solid var(--border)">
+                        <td colspan="6">TOTAL</td>
+                        <td style="text-align:right">@_diario.Sum(x=>x.Monto).ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+    @RenderPaginacion(_diario.Count)
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* 4. BALANCE GENERAL *@
+@* ══════════════════════════════════════════════════════════ *@
+@if (_tabActiva == "balance" && !_cargando)
+{
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:16px">
+        @foreach (var (tipo, total, icono, color) in new[]
+        {
+            ("ACTIVO",    TotalActivos,    "🏦", "#1565c0"),
+            ("PASIVO",    TotalPasivos,    "🔴", "#b71c1c"),
+            ("PATRIMONIO",TotalPatrimonio, "🏛️", "#1b5e20"),
+        })
+        {
+            <div class="card p-3" style="border-left:4px solid @color">
+                <div style="font-size:11px;font-weight:700;color:@color;text-transform:uppercase">@icono @tipo</div>
+                <div style="font-size:22px;font-weight:800;color:@color">$@total.ToString("N2")</div>
+            </div>
+        }
+    </div>
+    <div style="background:#f5f5f5;border:1px solid #ddd;border-radius:6px;padding:8px 16px;margin-bottom:12px;font-size:13px">
+        <strong>Ecuación contable: </strong>
+        <span style="color:#1565c0">Activos ($@TotalActivos.ToString("N2"))</span> =
+        <span style="color:#b71c1c">Pasivos ($@TotalPasivos.ToString("N2"))</span> +
+        <span style="color:#1b5e20">Patrimonio ($@TotalPatrimonio.ToString("N2"))</span>
+        @{
+            var diff = TotalActivos - TotalPasivos - TotalPatrimonio;
+        }
+        @if (Math.Abs(diff) > 0.01m)
+        {
+            <span class="text-danger ms-2">⚠ Diferencia: $@diff.ToString("N2")</span>
+        }
+        else
+        {
+            <span class="text-success ms-2">✅ Cuadrado</span>
+        }
+    </div>
+    @RenderTablaBalance(_balance)
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* 5. ESTADO DE RESULTADOS *@
+@* ══════════════════════════════════════════════════════════ *@
+@if (_tabActiva == "resultados" && !_cargando)
+{
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:16px">
+        @foreach (var (lbl, val, color) in new[]
+        {
+            ("Ingresos",      TotalIngresos,  "#1b5e20"),
+            ("(-) Costos",    TotalCostos,    "#e65100"),
+            ("Utilidad Bruta",UtilidadBruta,  UtilidadBruta >= 0 ? "#1565c0" : "#b71c1c"),
+            ("(-) Gastos",    TotalGastos,    "#b71c1c"),
+            (UtilidadNeta >= 0 ? "Utilidad Neta" : "Pérdida Neta", UtilidadNeta, UtilidadNeta >= 0 ? "#1b5e20" : "#b71c1c"),
+        })
+        {
+            <div class="card p-3" style="border-left:4px solid @color">
+                <div style="font-size:10px;font-weight:700;color:@color;text-transform:uppercase">@lbl</div>
+                <div style="font-size:18px;font-weight:800;color:@color">$@val.ToString("N2")</div>
+            </div>
+        }
+    </div>
+    @RenderTablaBalance(_resultados)
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* 6 & 7. COMPARATIVOS *@
+@* ══════════════════════════════════════════════════════════ *@
+@if ((_tabActiva == "balance-cmp" || _tabActiva == "resultados-cmp") && !_cargando)
+{
+    var dataCmp = _tabActiva == "balance-cmp" ? _balanceCmp : _resultCmp;
+    string label1 = _tabActiva == "balance-cmp"
+        ? $"Al {_hastaComp:dd/MM/yyyy}"
+        : $"{_desdeComp:dd/MM/yyy} - {_hastaComp:dd/MM/yyyy}";
+    string label2 = _tabActiva == "balance-cmp"
+        ? $"Al {_hastaAnt:dd/MM/yyyy}"
+        : $"{_desdeAnt:dd/MM/yyy} - {_hastaAnt:dd/MM/yyyy}";
+
+    <div class="card" style="padding:0;overflow:hidden;margin-top:8px">
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:80px">Tipo</th>
+                        <th style="width:90px">Código</th>
+                        <th>Cuenta</th>
+                        <th style="text-align:right">@label1</th>
+                        <th style="text-align:right">@label2</th>
+                        <th style="text-align:right">Variación $</th>
+                        <th style="text-align:right">Variación %</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @{
+                        string? lastTipo2 = null;
+                        foreach (var f in Paginar(dataCmp))
+                        {
+                            if (lastTipo2 != f.Tipo)
+                            {
+                                lastTipo2 = f.Tipo;
+                                <tr style="background:@ColorTipo(f.Tipo);color:#fff">
+                                    <td colspan="7" style="padding:6px 12px;font-weight:700">
+                                        @IconoTipo(f.Tipo) @f.Tipo
+                                    </td>
+                                </tr>
+                            }
+                            <tr>
+                                <td></td>
+                                <td style="font-size:12px;color:var(--text-muted)"><code>@f.CuentaCodigo</code></td>
+                                <td style="padding-left:@((f.Nivel-1)*12)px">@f.CuentaNombre</td>
+                                <td style="text-align:right">@f.SaldoActual.ToString("N2")</td>
+                                <td style="text-align:right;color:var(--text-muted)">@f.SaldoAnterior.ToString("N2")</td>
+                                <td style="text-align:right;font-weight:600;
+                                           color:@(f.Variacion >= 0 ? "var(--primary)" : "var(--danger)")">
+                                    @(f.Variacion >= 0 ? "+" : "")@f.Variacion.ToString("N2")
+                                </td>
+                                <td style="text-align:right;font-weight:600;
+                                           color:@(f.Variacion >= 0 ? "var(--primary)" : "var(--danger)")">
+                                    @(f.PorcentajeVariacion.HasValue ? (f.PorcentajeVariacion >= 0 ? "+" : "") + f.PorcentajeVariacion.Value.ToString("N1") + "%" : "—")
+                                </td>
+                            </tr>
+                        }
+                    }
+                    @if (!dataCmp.Any())
+                    {
+                        <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text-muted)">Sin registros para el período seleccionado</td></tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="background:var(--surface-2);font-weight:700;border-top:2px solid var(--border)">
+                        <td colspan="3">TOTAL</td>
+                        <td style="text-align:right">@dataCmp.Sum(x=>x.SaldoActual).ToString("N2")</td>
+                        <td style="text-align:right;color:var(--text-muted)">@dataCmp.Sum(x=>x.SaldoAnterior).ToString("N2")</td>
+                        <td style="text-align:right">@dataCmp.Sum(x=>x.Variacion).ToString("N2")</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+    @RenderPaginacion(dataCmp.Count)
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* MODAL: Selector de Cuenta *@
+@* ══════════════════════════════════════════════════════════ *@
+@if (_modalCuenta)
+{
+    <div class="modal-overlay" @onclick="() => _modalCuenta = false">
+        <div class="modal-box modal-lg" style="max-height:85vh;display:flex;flex-direction:column;padding:0"
+             @onclick:stopPropagation="true">
+
+            @* ── Cabecera ── *@
+            <div class="modal-header" style="padding:16px 20px;margin-bottom:0">
+                <span class="modal-title">🔍 Buscar Cuenta Contable</span>
+                <button class="modal-close" @onclick="() => _modalCuenta = false">✕</button>
+            </div>
+
+            @* ── Buscador ── *@
+            <div style="padding:12px 20px;border-bottom:1px solid var(--border)">
+                <input class="form-control" placeholder="Escriba código o nombre de la cuenta..."
+                       @bind="_busqCuenta" @bind:event="oninput" autofocus />
+                <div style="font-size:11px;color:var(--text-muted);margin-top:4px">
+                    Mostrando @CuentasFiltro.Count cuenta(s)
+                </div>
+            </div>
+
+            @* ── Tabla nativa con altura fija ── *@
+            <div style="flex:1;overflow-y:auto;min-height:0">
+                @if (!CuentasFiltro.Any())
+                {
+                    <div style="text-align:center;padding:40px;color:var(--text-muted)">
+                        <div style="font-size:32px">🔎</div>
+                        <div>No se encontraron cuentas</div>
+                    </div>
+                }
+                else
+                {
+                    <table style="width:100%;border-collapse:collapse">
+                        <thead>
+                            <tr>
+                                <th style="width:115px;padding:9px 12px;font-size:11px;font-weight:700;
+                                           color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;
+                                           border-bottom:1px solid var(--border);background:var(--surface);
+                                           position:sticky;top:0;z-index:1">CÓDIGO</th>
+                                <th style="padding:9px 12px;font-size:11px;font-weight:700;
+                                           color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;
+                                           border-bottom:1px solid var(--border);background:var(--surface);
+                                           position:sticky;top:0;z-index:1">NOMBRE</th>
+                                <th style="width:90px;padding:9px 12px;font-size:11px;font-weight:700;
+                                           color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;
+                                           border-bottom:1px solid var(--border);background:var(--surface);
+                                           position:sticky;top:0;z-index:1">TIPO</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in CuentasFiltro)
+                            {
+                                <tr style="border-bottom:1px solid rgba(26,47,80,.4);cursor:pointer;transition:background .1s"
+                                    @onclick="() => SeleccionarCuenta(c)">
+                                    <td style="padding:9px 12px;font-family:monospace;font-size:12px;
+                                               font-weight:700;color:var(--primary)">
+                                        @c.Codigo
+                                    </td>
+                                    <td style="padding:9px 12px;
+                                               padding-left:@(12 + (c.Nivel - 1) * 14)px;
+                                               color:var(--text);
+                                               font-weight:@(c.Nivel <= 2 ? "600" : "400")">
+                                        @c.Nombre
+                                    </td>
+                                    <td style="padding:9px 12px;font-size:11px;
+                                               color:var(--text-muted);text-transform:uppercase">
+                                        @c.Tipo
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+
+            @* ── Pie ── *@
+            <div style="padding:10px 20px;border-top:1px solid var(--border);text-align:right">
+                <button class="btn btn-secondary btn-sm" @onclick="() => _modalCuenta = false">Cancelar</button>
+            </div>
+        </div>
+    </div>
+}
+
+@* ══════════════════════════════════════════════════════════ *@
+@* HELPERS renderfrag *@
+@* ══════════════════════════════════════════════════════════ *@
+@code {
+    RenderFragment RenderTablaBalance(List<FilaBalance> data) => __builder =>
+    {
+        __builder.OpenElement(0, "div");
+        __builder.AddAttribute(1, "class", "card");
+        __builder.AddAttribute(2, "style", "padding:0;overflow:hidden;margin-top:8px");
+        __builder.OpenElement(3, "div");
+        __builder.AddAttribute(4, "class", "table-wrapper");
+
+        __builder.OpenElement(5, "table");
+
+            // thead
+            __builder.OpenElement(6, "thead");
+            __builder.OpenElement(7, "tr");
+            foreach (var (h, al) in new[] {
+                ("Tipo",false),("C\u00f3digo",false),("Cuenta",false),
+                ("Debe",true),("Haber",true),("Saldo",true) })
+            {
+                __builder.OpenElement(8, "th");
+                if (al) __builder.AddAttribute(9, "style", "text-align:right");
+                __builder.AddContent(10, h);
+                __builder.CloseElement();
+            }
+            __builder.CloseElement(); // tr
+            __builder.CloseElement(); // thead
+
+            // tbody
+            __builder.OpenElement(11, "tbody");
+            string? lastTipo = null;
+            foreach (var f in Paginar(data))
+            {
+                if (lastTipo != f.Tipo)
+                {
+                    lastTipo = f.Tipo;
+                    __builder.OpenElement(12, "tr");
+                    __builder.AddAttribute(13, "style", $"background:{ColorTipo(f.Tipo)};color:#fff;font-weight:700");
+                    __builder.OpenElement(14, "td");
+                    __builder.AddAttribute(15, "colspan", "6");
+                    __builder.AddAttribute(16, "style", "padding:6px 12px");
+                    __builder.AddContent(17, $"{IconoTipo(f.Tipo)} {f.Tipo}");
+                    __builder.CloseElement(); // td
+                    __builder.CloseElement(); // tr
+                }
+                __builder.OpenElement(18, "tr");
+                    __builder.OpenElement(19, "td"); __builder.CloseElement();
+                    __builder.OpenElement(20, "td"); __builder.AddAttribute(21, "style", "font-size:12px;color:var(--text-muted)"); __builder.OpenElement(22, "code"); __builder.AddContent(23, f.CuentaCodigo); __builder.CloseElement(); __builder.CloseElement();
+                    __builder.OpenElement(24, "td"); __builder.AddAttribute(25, "style", $"padding-left:{(f.Nivel - 1) * 14}px"); __builder.AddContent(26, f.CuentaNombre); __builder.CloseElement();
+                    __builder.OpenElement(27, "td"); __builder.AddAttribute(28, "style", "text-align:right"); __builder.AddContent(29, f.TotalDebe.ToString("N2")); __builder.CloseElement();
+                    __builder.OpenElement(30, "td"); __builder.AddAttribute(31, "style", "text-align:right"); __builder.AddContent(32, f.TotalHaber.ToString("N2")); __builder.CloseElement();
+                    __builder.OpenElement(33, "td"); __builder.AddAttribute(34, "style", $"text-align:right;font-weight:700;color:{(f.Saldo < 0 ? "var(--danger)" : "var(--text)")}"); __builder.AddContent(35, f.Saldo.ToString("N2")); __builder.CloseElement();
+                __builder.CloseElement(); // tr
+            }
+            __builder.CloseElement(); // tbody
+
+            // tfoot
+            __builder.OpenElement(36, "tfoot");
+            __builder.OpenElement(37, "tr");
+            __builder.AddAttribute(38, "style", "background:var(--surface-2);font-weight:700;border-top:2px solid var(--border)");
+                __builder.OpenElement(39, "td"); __builder.AddAttribute(40, "colspan", "3"); __builder.AddContent(41, "TOTAL"); __builder.CloseElement();
+                __builder.OpenElement(42, "td"); __builder.AddAttribute(43, "style", "text-align:right"); __builder.AddContent(44, data.Sum(x => x.TotalDebe).ToString("N2")); __builder.CloseElement();
+                __builder.OpenElement(45, "td"); __builder.AddAttribute(46, "style", "text-align:right"); __builder.AddContent(47, data.Sum(x => x.TotalHaber).ToString("N2")); __builder.CloseElement();
+                __builder.OpenElement(48, "td"); __builder.AddAttribute(49, "style", "text-align:right"); __builder.AddContent(50, data.Sum(x => x.Saldo).ToString("N2")); __builder.CloseElement();
+            __builder.CloseElement(); // tr
+            __builder.CloseElement(); // tfoot
+
+        __builder.CloseElement(); // table
+        __builder.CloseElement(); // table-wrapper
+        __builder.CloseElement(); // card
+    };
+
+    RenderFragment RenderPaginacion(int total) => __builder =>
+    {
+        if (total <= _tamPagina) return;
+        int totalPags = (int)Math.Ceiling(total / (double)_tamPagina);
+        __builder.OpenElement(0, "div");
+        __builder.AddAttribute(1, "style", "display:flex;align-items:center;gap:8px;margin-top:8px");
+
+        __builder.OpenElement(2, "button");
+        __builder.AddAttribute(3, "class", "btn btn-sm btn-secondary");
+        __builder.AddAttribute(4, "disabled", _pagina <= 1);
+        __builder.AddAttribute(5, "onclick", EventCallback.Factory.Create(this, () => { _pagina--; StateHasChanged(); }));
+        __builder.AddContent(6, "\u25c4 Anterior");
+        __builder.CloseElement();
+
+        __builder.OpenElement(7, "span");
+        __builder.AddAttribute(8, "style", "font-size:13px;color:var(--text-muted)");
+        __builder.AddContent(9, $"P\u00e1gina {_pagina} de {totalPags}  ({total} registros)");
+        __builder.CloseElement();
+
+        __builder.OpenElement(10, "button");
+        __builder.AddAttribute(11, "class", "btn btn-sm btn-secondary");
+        __builder.AddAttribute(12, "disabled", _pagina >= totalPags);
+        __builder.AddAttribute(13, "onclick", EventCallback.Factory.Create(this, () => { _pagina++; StateHasChanged(); }));
+        __builder.AddContent(14, "Siguiente \u25ba");
+        __builder.CloseElement();
+
+        __builder.CloseElement(); // div
+    };
+}

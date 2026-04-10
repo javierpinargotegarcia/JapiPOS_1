@@ -1,0 +1,272 @@
+@page "/ventas/informes/cierres-caja"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@using Pos.Web.Core
+@inject SesionCajaService CajaSvc
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Informe de Cierres de Caja</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Cierres de Caja</div>
+        <div class="page-subtitle">Resumen por usuario y sucursal</div>
+    </div>
+    <button class="btn btn-secondary" @onclick="ExportarExcel" disabled="@(!_sesiones.Any())">📥 Excel</button>
+</div>
+
+<!-- Filtros -->
+<div class="filters-bar">
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Usuario:</span>
+    <select class="form-control" style="width:170px" @bind="_usuarioFiltro">
+        <option value="">Todos</option>
+        @foreach (var u in _usuarios)
+        {
+            <option value="@u">@u</option>
+        }
+    </select>
+    <span class="filter-label">Sucursal:</span>
+    <select class="form-control" style="width:170px" @bind="_sucursalFiltro">
+        <option value="">Todas</option>
+        @foreach (var s in _sucursales)
+        {
+            <option value="@s">@s</option>
+        }
+    </select>
+    <button class="btn btn-secondary btn-sm" @onclick="Cargar">Consultar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@{
+    var kpiTotal    = _sesiones.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+    var kpiEfectivo = _sesiones.Sum(s => s.TotalEfectivo);
+    var kpiTarjeta  = _sesiones.Sum(s => s.TotalTarjeta);
+    var kpiDifNeta  = _sesiones.Sum(s => s.Diferencia);
+}
+@if (_sesiones.Any())
+{
+    <!-- KPIs resumen -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin:12px 0">
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Cierres</div>
+            <div style="font-size:26px;font-weight:700">@_sesiones.Count</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Total Ventas</div>
+            <div style="font-size:20px;font-weight:700;color:var(--success)">$@kpiTotal.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Efectivo</div>
+            <div style="font-size:20px;font-weight:700">$@kpiEfectivo.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Tarjeta</div>
+            <div style="font-size:20px;font-weight:700">$@kpiTarjeta.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Diferencia neta</div>
+            <div style="font-size:20px;font-weight:700;color:@(kpiDifNeta < 0 ? "var(--danger)" : kpiDifNeta == 0 ? "var(--success)" : "var(--warning)")">
+                @(kpiDifNeta >= 0 ? "+" : "")$@kpiDifNeta.ToString("N2")
+            </div>
+        </div>
+    </div>
+
+    <!-- Vista por usuario -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+
+        <!-- Agrupado por usuario -->
+        <div class="card" style="padding:0">
+            <div class="card-header"><strong>Por Usuario</strong></div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Usuario</th>
+                        <th style="text-align:right">Cierres</th>
+                        <th style="text-align:right">Total Ventas</th>
+                        <th style="text-align:right">Diferencia</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in _sesiones.GroupBy(s => s.UsuarioNombre).OrderByDescending(g => g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia)))
+                    {
+                        var totalG  = g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+                        var difG    = g.Sum(s => s.Diferencia);
+                        <tr>
+                            <td style="font-weight:600">@g.Key</td>
+                            <td style="text-align:right;color:var(--text-muted)">@g.Count()</td>
+                            <td style="text-align:right;color:var(--success);font-weight:600">$@totalG.ToString("N2")</td>
+                            <td style="text-align:right;font-weight:600;color:@(difG < 0 ? "var(--danger)" : difG == 0 ? "var(--text-muted)" : "var(--warning)")">
+                                @(difG >= 0 ? "+" : "")$@difG.ToString("N2")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Agrupado por sucursal/terminal -->
+        <div class="card" style="padding:0">
+            <div class="card-header"><strong>Por Sucursal / Terminal</strong></div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Sucursal / Terminal</th>
+                        <th style="text-align:right">Cierres</th>
+                        <th style="text-align:right">Total Ventas</th>
+                        <th style="text-align:right">Diferencia</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in _sesiones
+                        .GroupBy(s => string.IsNullOrEmpty(s.SucursalNombre) ? (s.BodegaNombre ?? "—") : s.SucursalNombre)
+                        .OrderByDescending(g => g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia)))
+                    {
+                        var totalG = g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+                        var difG   = g.Sum(s => s.Diferencia);
+                        <tr>
+                            <td style="font-weight:600">@g.Key</td>
+                            <td style="text-align:right;color:var(--text-muted)">@g.Count()</td>
+                            <td style="text-align:right;color:var(--success);font-weight:600">$@totalG.ToString("N2")</td>
+                            <td style="text-align:right;font-weight:600;color:@(difG < 0 ? "var(--danger)" : difG == 0 ? "var(--text-muted)" : "var(--warning)")">
+                                @(difG >= 0 ? "+" : "")$@difG.ToString("N2")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+<!-- Detalle de sesiones -->
+<div class="card" style="padding:0">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+        <strong>Detalle de Sesiones (@_sesiones.Count)</strong>
+    </div>
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Apertura</th>
+                    <th>Cierre</th>
+                    <th>Usuario</th>
+                    <th>Terminal / Bodega</th>
+                    <th>Sucursal</th>
+                    <th style="text-align:right">Apertura $</th>
+                    <th style="text-align:right">Efectivo</th>
+                    <th style="text-align:right">Tarjeta</th>
+                    <th style="text-align:right">Transfer.</th>
+                    <th style="text-align:right">Total</th>
+                    <th style="text-align:right">Declarado</th>
+                    <th style="text-align:right">Diferencia</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _sesiones)
+                {
+                    var totalSesion = s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia;
+                    <tr>
+                        <td style="font-size:12px">@s.FechaApertura.ToString("dd/MM/yy HH:mm")</td>
+                        <td style="font-size:12px;color:var(--text-muted)">@(s.FechaCierre?.ToString("dd/MM/yy HH:mm") ?? "—")</td>
+                        <td style="font-weight:600">@s.UsuarioNombre</td>
+                        <td>@(string.IsNullOrEmpty(s.TerminalNombre) ? s.BodegaNombre : s.TerminalNombre)</td>
+                        <td style="font-size:12px;color:var(--text-muted)">@(s.SucursalNombre ?? "—")</td>
+                        <td style="text-align:right">$@s.MontoApertura.ToString("N2")</td>
+                        <td style="text-align:right">$@s.TotalEfectivo.ToString("N2")</td>
+                        <td style="text-align:right">$@s.TotalTarjeta.ToString("N2")</td>
+                        <td style="text-align:right">$@s.TotalTransferencia.ToString("N2")</td>
+                        <td style="text-align:right;font-weight:600;color:var(--success)">$@totalSesion.ToString("N2")</td>
+                        <td style="text-align:right">$@s.MontoDeclarado.ToString("N2")</td>
+                        <td style="text-align:right;font-weight:600">
+                            <span style="color:@(s.Diferencia < 0 ? "var(--danger)" : s.Diferencia == 0 ? "var(--text-muted)" : "var(--warning)")">
+                                @(s.Diferencia >= 0 ? "+" : "")$@s.Diferencia.ToString("N2")
+                            </span>
+                        </td>
+                    </tr>
+                }
+                @if (!_sesiones.Any())
+                {
+                    <tr><td colspan="12" style="text-align:center;padding:32px;color:var(--text-muted)">
+                        Seleccione un período y presione Consultar.
+                    </td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_cargando)
+    {
+        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+    }
+</div>
+
+@code {
+    private List<SesionCaja> _sesiones    = new();
+    private List<string>     _usuarios    = new();
+    private List<string>     _sucursales  = new();
+
+    private DateTime _desde         = DateTime.Today.AddMonths(-1);
+    private DateTime _hasta         = DateTime.Today;
+    private string   _usuarioFiltro  = string.Empty;
+    private string   _sucursalFiltro = string.Empty;
+    private bool     _cargando;
+    private string   _error = string.Empty;
+
+    private async Task Cargar()
+    {
+        _cargando = true; _error = string.Empty;
+        StateHasChanged();
+
+        var r = await CajaSvc.GetHistorialAsync(_desde, _hasta);
+        _cargando = false;
+
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error al cargar."; return; }
+
+        var todas = r.Data!.Where(s => s.Estado == "CERRADA").ToList();
+
+        // Poblar filtros dinámicos
+        _usuarios   = todas.Select(s => s.UsuarioNombre).Distinct().OrderBy(x => x).ToList();
+        _sucursales = todas
+            .Select(s => string.IsNullOrEmpty(s.SucursalNombre) ? (s.BodegaNombre ?? "—") : s.SucursalNombre)
+            .Distinct().OrderBy(x => x).ToList();
+
+        // Aplicar filtros seleccionados
+        _sesiones = todas
+            .Where(s => string.IsNullOrEmpty(_usuarioFiltro)  || s.UsuarioNombre == _usuarioFiltro)
+            .Where(s => string.IsNullOrEmpty(_sucursalFiltro) ||
+                        (string.IsNullOrEmpty(s.SucursalNombre) ? s.BodegaNombre : s.SucursalNombre) == _sucursalFiltro)
+            .OrderByDescending(s => s.FechaApertura)
+            .ToList();
+    }
+
+    private async Task ExportarExcel()
+    {
+        var fecha = DateTime.Today.ToString("yyyyMMdd");
+        await ExcelSvc.ExportarAsync(
+            $"cierres_caja_{fecha}.xlsx",
+            "Cierres de Caja",
+            _sesiones,
+            new ExcelColumna<SesionCaja>[]
+            {
+                new("Apertura",    s => s.FechaApertura,                                         "dd/MM/yyyy HH:mm"),
+                new("Cierre",      s => (object?)(s.FechaCierre?.ToString("dd/MM/yyyy HH:mm") ?? "—")),
+                new("Usuario",     s => s.UsuarioNombre),
+                new("Terminal",    s => string.IsNullOrEmpty(s.TerminalNombre) ? s.BodegaNombre : s.TerminalNombre),
+                new("Sucursal",    s => s.SucursalNombre ?? "—"),
+                new("Apertura $",  s => s.MontoApertura,     "#,##0.00"),
+                new("Efectivo",    s => s.TotalEfectivo,     "#,##0.00"),
+                new("Tarjeta",     s => s.TotalTarjeta,      "#,##0.00"),
+                new("Transfer.",   s => s.TotalTransferencia,"#,##0.00"),
+                new("Total",       s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia, "#,##0.00"),
+                new("Declarado",   s => s.MontoDeclarado,    "#,##0.00"),
+                new("Diferencia",  s => s.Diferencia,        "#,##0.00"),
+            });
+    }
+}

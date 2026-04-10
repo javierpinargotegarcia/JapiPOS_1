@@ -1,0 +1,1037 @@
+@page "/ventas/pedidos"
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Clientes.Application.Services
+@using global::Clientes.Domain.Clientes
+@using global::Ventas.Domain.Ventas
+@using global::Ventas.Application.Services
+@inject FacturaService FacturaSvc
+@inject ProductoService ProductoSvc
+@inject BodegaService BodegaSvc
+@inject ClienteService ClienteSvc
+@inject SesionCajaService CajaSvc
+@inject Pos.Web.Core.SessionContext Session
+@inject NavigationManager Nav
+
+<PageTitle>Pedidos</PageTitle>
+
+@if (_vista == "lista")
+{
+    <div class="page-header">
+        <div>
+            <div class="page-title">Pedidos</div>
+            <div class="page-subtitle">Gestión de pedidos de clientes</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn btn-secondary btn-sm" @onclick="() => _vistaMovil = !_vistaMovil"
+                    title="@(_vistaMovil ? "Vista Escritorio" : "Vista Móvil")">
+                @(_vistaMovil ? "🖥️ Escritorio" : "📱 Vista Móvil")
+            </button>
+            <button class="btn btn-primary" @onclick="NuevoPedido">+ Nuevo Pedido</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_msgLista))
+    {
+        <div class="alert @(_errorLista ? "alert-danger" : "alert-success")">@_msgLista</div>
+    }
+
+    <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
+        <select class="form-control" style="width:180px" @bind="_filtroEstado">
+            <option value="">Todos</option>
+            <option value="PENDIENTE">PENDIENTE</option>
+            <option value="APROBADO">APROBADO</option>
+            <option value="EMITIDA">FACTURADO</option>
+            <option value="ANULADO">ANULADO</option>
+        </select>
+        <button class="btn btn-secondary" @onclick="Cargar">Filtrar</button>
+    </div>
+
+    @if (!_vistaMovil)
+    {
+        <!-- Vista Escritorio: tabla -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Número</th>
+                            <th>Fecha</th>
+                            <th>Cliente</th>
+                            <th>Bodega</th>
+                            <th style="text-align:right">Total</th>
+                            <th>Estado</th>
+                            <th>Entrega</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var f in _lista)
+                        {
+                            var ff = f;
+                            <tr>
+                                <td><strong>@f.NumeroFactura</strong></td>
+                                <td style="white-space:nowrap">@f.FechaCreacion.ToString("dd/MM/yyyy")</td>
+                                <td>@f.ClienteNombre</td>
+                                <td class="text-muted">@f.BodegaNombre</td>
+                                <td style="text-align:right;font-weight:600">$@f.Total.ToString("N2")</td>
+                                <td><span class="badge @BadgeEstado(f.Estado)">@f.Estado</span></td>
+                                <td style="white-space:nowrap">@(f.FechaEntrega?.ToString("dd/MM/yyyy") ?? "—")</td>
+                                <td style="white-space:nowrap">
+                                    <button class="btn btn-sm btn-secondary" @onclick="() => AbrirDetalle(ff)">Ver</button>
+                                    @if (f.Estado is "PENDIENTE" or "APROBADO")
+                                    {
+                                        <button class="btn btn-sm btn-secondary" style="margin-left:4px"
+                                                @onclick="() => AbrirEditar(ff)">Editar</button>
+                                        <button class="btn btn-sm btn-secondary" style="margin-left:4px"
+                                                @onclick="() => AbrirCambioEstado(ff)">Estado</button>
+                                        <button class="btn btn-sm btn-primary" style="margin-left:4px"
+                                                @onclick="() => AbrirFacturar(ff)">Facturar</button>
+                                    }
+                                    @if (f.Estado is "PENDIENTE" or "APROBADO" or "EMITIDA")
+                                    {
+                                        <button class="btn btn-sm btn-danger" style="margin-left:4px"
+                                                @onclick="() => AbrirAnular(ff)">Anular</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        @if (!_lista.Any())
+                        {
+                            <tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:32px">Sin pedidos encontrados.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- Vista Móvil: tarjetas -->
+        @if (!_lista.Any())
+        {
+            <div class="card" style="padding:40px;text-align:center;color:var(--text-muted)">Sin pedidos encontrados.</div>
+        }
+        @foreach (var f in _lista)
+        {
+            var ff = f;
+            <div class="card" style="padding:14px 16px;margin-bottom:10px">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+                    <div>
+                        <div style="font-weight:700;font-size:15px;color:var(--primary)">@f.NumeroFactura</div>
+                        <div style="font-size:12px;color:var(--text-muted)">@f.FechaCreacion.ToString("dd/MM/yyyy") · @f.BodegaNombre</div>
+                    </div>
+                    <span class="badge @BadgeEstado(f.Estado)" style="font-size:12px">@f.Estado</span>
+                </div>
+                <div style="font-size:13px;margin-bottom:4px">@f.ClienteNombre</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+                    <span style="font-size:12px;color:var(--text-muted)">Entrega: @(f.FechaEntrega?.ToString("dd/MM/yyyy") ?? "—")</span>
+                    <span style="font-size:18px;font-weight:800;color:var(--success)">$@f.Total.ToString("N2")</span>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-sm btn-secondary" @onclick="() => AbrirDetalle(ff)">Ver</button>
+                    @if (f.Estado is "PENDIENTE" or "APROBADO")
+                    {
+                        <button class="btn btn-sm btn-secondary" @onclick="() => AbrirEditar(ff)">Editar</button>
+                        <button class="btn btn-sm btn-secondary" @onclick="() => AbrirCambioEstado(ff)">Estado</button>
+                        <button class="btn btn-sm btn-primary"   @onclick="() => AbrirFacturar(ff)">Facturar</button>
+                    }
+                    @if (f.Estado is "PENDIENTE" or "APROBADO" or "EMITIDA")
+                    {
+                        <button class="btn btn-sm btn-danger" @onclick="() => AbrirAnular(ff)">Anular</button>
+                    }
+                </div>
+            </div>
+        }
+    }
+}
+else if (_vista is "nuevo" or "editar")
+{
+    <div class="page-header">
+        <div style="display:flex;align-items:center;gap:12px">
+            <button class="btn btn-secondary btn-sm" @onclick="VolverLista">← Volver</button>
+            <div class="page-title">@(_vista == "nuevo" ? "Nuevo Pedido" : $"Editar — {_editNum}")</div>
+        </div>
+        <button class="btn btn-secondary btn-sm" @onclick="() => _vistaMovil = !_vistaMovil"
+                title="@(_vistaMovil ? "Vista Escritorio" : "Vista Móvil")">
+            @(_vistaMovil ? "🖥️ Escritorio" : "📱 Vista Móvil")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_msgForm))
+    {
+        <div class="alert @(_errorForm ? "alert-danger" : "alert-success")">@_msgForm</div>
+    }
+
+    @if (!_vistaMovil)
+    {
+        <!-- ── ESCRITORIO ─────────────────────────────────────────── -->
+        <div class="card mb-2">
+            <div class="card-body">
+                <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px">
+                    <div class="form-group" style="position:relative;margin-bottom:0">
+                        <label>Cliente *</label>
+                        @if (_vista == "nuevo")
+                        {
+                            <input class="form-control" placeholder="Buscar cliente..."
+                                   value="@_busqCliente" @oninput="BuscarCliente" />
+                            @if (_clientesBusq.Count > 0)
+                            {
+                                <div class="search-popup">
+                                    @foreach (var c in _clientesBusq)
+                                    {
+                                        var cc = c;
+                                        <div class="search-popup-item" @onclick="() => SeleccionarCliente(cc)">
+                                            <span class="search-popup-code">@cc.Identificacion</span>
+                                            @cc.NombreCompleto
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            @if (_factura.ClienteId > 0)
+                            {
+                                <small style="color:var(--primary)">✔ @_clienteNombre</small>
+                            }
+                        }
+                        else { <input class="form-control" value="@_clienteNombre" disabled /> }
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label>Bodega *</label>
+                        <select class="form-control" @bind="_factura.BodegaId">
+                            <option value="0">-- Seleccione --</option>
+                            @foreach (var b in _bodegas)
+                            {
+                                <option value="@b.Id">@b.Nombre</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label>Fecha de entrega</label>
+                        <input type="date" class="form-control" @bind="_factura.FechaEntrega" />
+                    </div>
+                </div>
+                <div class="form-group" style="margin-top:12px;margin-bottom:0">
+                    <label>Observación</label>
+                    <input class="form-control" @bind="_factura.Observacion" placeholder="Opcional..." />
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><strong>Productos</strong></div>
+            <div class="card-body">
+                <div style="display:grid;grid-template-columns:3fr 1fr auto;gap:10px;align-items:end;margin-bottom:16px">
+                    <div class="form-group" style="margin-bottom:0;position:relative">
+                        <label>Buscar producto</label>
+                        <input class="form-control" placeholder="Código o nombre..."
+                               value="@_busqProd" @oninput="BuscarProducto" />
+                        @if (_productosBusq.Count > 0)
+                        {
+                            <div class="search-popup" style="width:100%">
+                                @foreach (var p in _productosBusq)
+                                {
+                                    var pp = p;
+                                    <div class="search-popup-item" @onclick="() => SeleccionarProducto(pp)">
+                                        <span class="search-popup-code">@pp.Codigo</span> @pp.Nombre
+                                        <span class="search-popup-meta">
+                                            Stock: <strong style="color:@(pp.StockActual>0?"var(--success)":"var(--danger)")">@pp.StockActual.ToString("N0")</strong>
+                                            &nbsp;·&nbsp; $@pp.PrecioVenta.ToString("N2")
+                                        </span>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @if (_lineaNueva.ProductoId > 0)
+                        {
+                            <small style="color:var(--primary)">✔ @_lineaNueva.ProductoNombre</small>
+                        }
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label>Cantidad</label>
+                        <input class="form-control" type="number" min="0.001" step="0.001" @bind="_lineaNueva.Cantidad" />
+                    </div>
+                    <button class="btn btn-primary" @onclick="AgregarLinea">+ Agregar</button>
+                </div>
+
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Producto</th>
+                                <th style="text-align:right">Stock</th>
+                                <th style="text-align:right">Cant.</th>
+                                <th style="text-align:right">Precio</th>
+                                <th style="text-align:right">IVA%</th>
+                                <th style="text-align:right">Total</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var d in _factura.Detalle)
+                            {
+                                var dd = d;
+                                <tr>
+                                    <td>@d.ProductoNombre <small class="text-muted">(@d.ProductoCodigo)</small></td>
+                                    <td style="text-align:right;color:var(--text-muted);font-size:12px">
+                                        @(_stockMap.TryGetValue(d.ProductoId, out var stk) ? stk.ToString("N0") : "—")
+                                    </td>
+                                    <td style="text-align:right">@d.Cantidad.ToString("N2")</td>
+                                    <td style="text-align:right">$@d.PrecioUnitario.ToString("N2")</td>
+                                    <td style="text-align:right">@d.PorcentajeImpuesto.ToString("N1")%</td>
+                                    <td style="text-align:right;font-weight:600">$@CalcularLinea(d).ToString("N2")</td>
+                                    <td><button class="btn btn-sm btn-danger" @onclick="() => QuitarLinea(dd)">✕</button></td>
+                                </tr>
+                            }
+                            @if (!_factura.Detalle.Any())
+                            {
+                                <tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:16px">Agregue productos al pedido.</td></tr>
+                            }
+                        </tbody>
+                        @if (_factura.Detalle.Any())
+                        {
+                            <tfoot>
+                                <tr style="font-weight:700">
+                                    <td colspan="5" style="text-align:right">TOTAL:</td>
+                                    <td style="text-align:right">$@_factura.Detalle.Sum(CalcularLinea).ToString("N2")</td>
+                                    <td></td>
+                                </tr>
+                            </tfoot>
+                        }
+                    </table>
+                </div>
+
+                <div style="text-align:right;margin-top:8px">
+                    <button class="btn btn-primary" @onclick="GuardarPedido" disabled="@_guardando">
+                        @(_guardando ? "Guardando..." : (_vista == "nuevo" ? "Guardar Pedido" : "Guardar Cambios"))
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- ── MÓVIL: campos apilados + productos como tarjetas ───── -->
+
+        <!-- Datos generales -->
+        <div class="card" style="padding:16px;margin-bottom:10px">
+            <div class="form-group" style="position:relative">
+                <label style="font-size:13px;font-weight:700">👤 Cliente *</label>
+                @if (_vista == "nuevo")
+                {
+                    <input class="form-control" style="font-size:15px;height:44px"
+                           placeholder="Buscar cliente..." value="@_busqCliente" @oninput="BuscarCliente" />
+                    @if (_clientesBusq.Count > 0)
+                    {
+                        <div class="search-popup" style="width:100%">
+                            @foreach (var c in _clientesBusq)
+                            {
+                                var cc = c;
+                                <div class="search-popup-item" @onclick="() => SeleccionarCliente(cc)">
+                                    <span class="search-popup-code">@cc.Identificacion</span>
+                                    @cc.NombreCompleto
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (_factura.ClienteId > 0)
+                    {
+                        <div style="margin-top:6px;padding:8px 12px;background:rgba(0,201,167,.1);border-radius:8px;font-size:13px;color:var(--primary);font-weight:600">
+                            ✔ @_clienteNombre
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div style="padding:10px 12px;background:var(--surface-alt);border-radius:8px;font-weight:600">@_clienteNombre</div>
+                }
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                <div class="form-group" style="margin-bottom:0">
+                    <label style="font-size:13px;font-weight:700">📦 Bodega *</label>
+                    <select class="form-control" style="height:44px" @bind="_factura.BodegaId">
+                        <option value="0">-- Seleccione --</option>
+                        @foreach (var b in _bodegas)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group" style="margin-bottom:0">
+                    <label style="font-size:13px;font-weight:700">📅 Entrega</label>
+                    <input type="date" class="form-control" style="height:44px" @bind="_factura.FechaEntrega" />
+                </div>
+            </div>
+
+            <div class="form-group" style="margin-top:10px;margin-bottom:0">
+                <label style="font-size:13px;font-weight:700">💬 Observación</label>
+                <input class="form-control" style="height:44px" @bind="_factura.Observacion" placeholder="Opcional..." />
+            </div>
+        </div>
+
+        <!-- Buscar y agregar producto -->
+        <div class="card" style="padding:16px;margin-bottom:10px;position:relative">
+            <label style="font-size:13px;font-weight:700;margin-bottom:6px;display:block">🔍 Agregar Producto</label>
+            <input class="form-control" style="font-size:15px;height:44px;margin-bottom:8px"
+                   placeholder="Código o nombre..." value="@_busqProd" @oninput="BuscarProducto" />
+            @if (_productosBusq.Count > 0)
+            {
+                <div class="search-popup" style="width:calc(100% - 32px);left:16px">
+                    @foreach (var p in _productosBusq)
+                    {
+                        var pp = p;
+                        <div class="search-popup-item" @onclick="() => SeleccionarProducto(pp)">
+                            <span class="search-popup-code">@pp.Codigo</span> @pp.Nombre
+                            <span class="search-popup-meta">
+                                Stock: <strong style="color:@(pp.StockActual>0?"var(--success)":"var(--danger)")">@pp.StockActual.ToString("N0")</strong>
+                                &nbsp;·&nbsp; $@pp.PrecioVenta.ToString("N2")
+                            </span>
+                        </div>
+                    }
+                </div>
+            }
+            @if (_lineaNueva.ProductoId > 0)
+            {
+                <div style="padding:8px 12px;background:rgba(0,201,167,.1);border-radius:8px;font-size:13px;margin-bottom:8px;color:var(--primary);font-weight:600">
+                    ✔ @_lineaNueva.ProductoNombre
+                </div>
+                <div style="display:flex;gap:8px;align-items:center">
+                    <input class="form-control" type="number" min="0.001" step="0.001"
+                           style="height:48px;font-size:18px;font-weight:700;text-align:center;width:110px"
+                           @bind="_lineaNueva.Cantidad" />
+                    <button class="btn btn-primary" style="flex:1;height:48px;font-size:15px" @onclick="AgregarLinea">
+                        + Agregar al pedido
+                    </button>
+                </div>
+            }
+        </div>
+
+        <!-- Líneas del pedido como tarjetas -->
+        @if (_factura.Detalle.Any())
+        {
+            <div style="margin-bottom:10px">
+                @foreach (var d in _factura.Detalle)
+                {
+                    var dd = d;
+                    <div class="card" style="padding:12px 14px;margin-bottom:8px;
+                                            border-left:4px solid var(--primary)">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+                            <div style="flex:1;min-width:0">
+                                <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                                    @d.ProductoNombre
+                                </div>
+                                <div style="font-size:11px;color:var(--text-muted)">@d.ProductoCodigo</div>
+                            </div>
+                            <button class="btn btn-sm btn-danger" style="margin-left:8px;min-width:32px"
+                                    @onclick="() => QuitarLinea(dd)">✕</button>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+                            <div style="font-size:12px;color:var(--text-muted)">
+                                @d.Cantidad.ToString("N2") × $@d.PrecioUnitario.ToString("N2")
+                                @if (d.PorcentajeImpuesto > 0)
+                                {
+                                    <span> + @d.PorcentajeImpuesto.ToString("N0")% IVA</span>
+                                }
+                            </div>
+                            <div style="font-size:17px;font-weight:800;color:var(--success)">
+                                $@CalcularLinea(d).ToString("N2")
+                            </div>
+                        </div>
+                    </div>
+                }
+                <!-- Total y guardar -->
+                <div class="card" style="padding:14px 16px;background:var(--surface-alt)">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                        <span style="font-size:14px;font-weight:700;text-transform:uppercase">Total Pedido</span>
+                        <span style="font-size:24px;font-weight:800;color:var(--primary)">
+                            $@_factura.Detalle.Sum(CalcularLinea).ToString("N2")
+                        </span>
+                    </div>
+                    <button class="btn btn-primary w-100" style="height:50px;font-size:16px;font-weight:700"
+                            @onclick="GuardarPedido" disabled="@_guardando">
+                        @(_guardando ? "Guardando..." : (_vista == "nuevo" ? "💾 Guardar Pedido" : "💾 Guardar Cambios"))
+                    </button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="card" style="padding:32px;text-align:center;color:var(--text-muted)">
+                <div style="font-size:36px;margin-bottom:8px">📦</div>
+                Busque productos para agregar al pedido
+            </div>
+            <button class="btn btn-primary w-100" style="height:50px;font-size:16px;margin-top:8px"
+                    @onclick="GuardarPedido" disabled="@(_guardando || !_factura.Detalle.Any())">
+                @(_guardando ? "Guardando..." : "Guardar Pedido")
+            </button>
+        }
+    }
+}
+else if (_vista == "detalle")
+{
+    <div class="page-header">
+        <div style="display:flex;align-items:center;gap:12px">
+            <button class="btn btn-secondary btn-sm" @onclick="VolverLista">← Volver</button>
+            <div class="page-title">@_pedidoSel?.NumeroFactura</div>
+            <span class="badge @BadgeEstado(_pedidoSel?.Estado ?? "")">@_pedidoSel?.Estado</span>
+        </div>
+    </div>
+
+    @if (_pedidoSel != null)
+    {
+        <div class="card mb-2">
+            <div class="card-body">
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
+                    <div>
+                        <div class="kpi-lbl">CLIENTE</div>
+                        <div style="font-weight:600">@_pedidoSel.ClienteNombre</div>
+                    </div>
+                    <div>
+                        <div class="kpi-lbl">BODEGA</div>
+                        <div>@_pedidoSel.BodegaNombre</div>
+                    </div>
+                    <div>
+                        <div class="kpi-lbl">TOTAL</div>
+                        <div style="font-weight:700;font-size:18px">$@_pedidoSel.Total.ToString("N2")</div>
+                    </div>
+                    <div>
+                        <div class="kpi-lbl">ENTREGA</div>
+                        <div>@(_pedidoSel.FechaEntrega?.ToString("dd/MM/yyyy") ?? "—")</div>
+                    </div>
+                </div>
+                @if (!string.IsNullOrEmpty(_pedidoSel.Observacion))
+                {
+                    <div style="margin-top:8px;color:var(--text-muted);font-size:13px">@_pedidoSel.Observacion</div>
+                }
+            </div>
+        </div>
+
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Producto</th>
+                            <th style="text-align:right">Cant.</th>
+                            <th style="text-align:right">Precio</th>
+                            <th style="text-align:right">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _detalleVer)
+                        {
+                            <tr>
+                                <td>@d.ProductoNombre <small class="text-muted">(@d.ProductoCodigo)</small></td>
+                                <td style="text-align:right">@d.Cantidad.ToString("N2")</td>
+                                <td style="text-align:right">$@d.PrecioUnitario.ToString("N2")</td>
+                                <td style="text-align:right;font-weight:600">$@d.Total.ToString("N2")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+
+<!-- MODAL: Cambiar Estado -->
+@if (_mostrarModalEstado)
+{
+    <div class="modal-overlay" @onclick="() => _mostrarModalEstado = false">
+        <div class="modal-box" style="max-width:360px" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <span>Cambiar Estado — @_pedidoOp?.NumeroFactura</span>
+                <button class="modal-close" @onclick="() => _mostrarModalEstado = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Estado actual: <strong>@_pedidoOp?.Estado</strong></label>
+                </div>
+                <div class="form-group">
+                    <label>Nuevo estado</label>
+                    <select class="form-control" @bind="_nuevoEstado">
+                        <option value="">-- Seleccione --</option>
+                        @foreach (var e in EstadosDisponibles(_pedidoOp?.Estado ?? ""))
+                        {
+                            <option value="@e">@e</option>
+                        }
+                    </select>
+                </div>
+                @if (!string.IsNullOrEmpty(_msgModal))
+                {
+                    <div class="alert alert-danger">@_msgModal</div>
+                }
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _mostrarModalEstado = false">Cancelar</button>
+                <button class="btn btn-primary" @onclick="CambiarEstado" disabled="@_guardando">Confirmar</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL: Facturar (emitir pedido) -->
+@if (_mostrarModalFacturar)
+{
+    var totalPed = _pedidoOp?.Total ?? 0;
+    var vuelto   = _cvMontoPagado - totalPed;
+    <div class="modal-overlay" @onclick="() => _mostrarModalFacturar = false">
+        <div class="modal-box" style="max-width:420px" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <span>Facturar Pedido — @_pedidoOp?.NumeroFactura</span>
+                <button class="modal-close" @onclick="() => _mostrarModalFacturar = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <div style="background:var(--surface-2);border-radius:8px;padding:12px;margin-bottom:14px;text-align:center">
+                    <div style="font-size:11px;text-transform:uppercase;color:var(--text-muted)">Total a cobrar</div>
+                    <div style="font-size:28px;font-weight:800;color:var(--primary)">$@totalPed.ToString("N2")</div>
+                    <div class="text-muted" style="font-size:12px">@_pedidoOp?.ClienteNombre</div>
+                </div>
+                <div class="form-group">
+                    <label>Forma de Pago</label>
+                    <select class="form-control" @bind="_cvFormaPago">
+                        <option value="EFECTIVO">EFECTIVO</option>
+                        <option value="TARJETA">TARJETA</option>
+                        <option value="TRANSFERENCIA">TRANSFERENCIA</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Tipo de Pago</label>
+                    <select class="form-control" @bind="_cvTipoPago">
+                        <option value="CONTADO">CONTADO</option>
+                        <option value="CREDITO">CRÉDITO</option>
+                    </select>
+                </div>
+                @if (_cvTipoPago == "CREDITO")
+                {
+                    <div class="form-group">
+                        <label>Días de crédito</label>
+                        <input class="form-control" type="number" min="0" @bind="_cvDiasCredito" />
+                    </div>
+                }
+                <div class="form-group">
+                    <label>Monto pagado ($)</label>
+                    <input class="form-control" type="number" min="0" step="0.01"
+                           @bind="_cvMontoPagado" @bind:event="oninput" />
+                </div>
+                @if (_cvFormaPago == "EFECTIVO" && _cvMontoPagado > 0)
+                {
+                    <div style="background:@(vuelto < 0 ? "rgba(239,68,68,.08)" : "rgba(34,197,94,.08)");
+                                border:1px solid @(vuelto < 0 ? "var(--danger)" : "var(--success)");
+                                border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between">
+                        <span style="font-weight:600">@(vuelto < 0 ? "Falta:" : "Vuelto:")</span>
+                        <span style="font-size:18px;font-weight:800;color:@(vuelto < 0 ? "var(--danger)" : "var(--success)")">
+                            $@Math.Abs(vuelto).ToString("N2")
+                        </span>
+                    </div>
+                }
+                @if (!string.IsNullOrEmpty(_msgModal))
+                {
+                    <div class="alert alert-danger">@_msgModal</div>
+                }
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _mostrarModalFacturar = false">Cancelar</button>
+                <button class="btn btn-primary" @onclick="EmitirPedido" disabled="@_guardando">
+                    @(_guardando ? "Procesando..." : "Emitir Factura")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL: Anular -->
+@if (_mostrarModalAnular)
+{
+    <div class="modal-overlay" @onclick="() => _mostrarModalAnular = false">
+        <div class="modal-box" style="max-width:380px" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <span>Anular — @_pedidoOp?.NumeroFactura</span>
+                <button class="modal-close" @onclick="() => _mostrarModalAnular = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Motivo de anulación *</label>
+                    <input class="form-control" placeholder="Indique el motivo..." @bind="_motivoAnular" />
+                </div>
+                @if (!string.IsNullOrEmpty(_msgModal))
+                {
+                    <div class="alert alert-danger">@_msgModal</div>
+                }
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _mostrarModalAnular = false">Cancelar</button>
+                <button class="btn btn-danger" @onclick="AnularPedido" disabled="@_guardando">Anular</button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .kpi-lbl { font-size:10px; text-transform:uppercase; color:var(--text-muted); margin-bottom:2px; }
+
+    .search-popup {
+        position: absolute; z-index: 1100; background: var(--surface);
+        border: 1px solid var(--border); border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(0,0,0,.3);
+        max-height: 260px; overflow-y: auto; width: 100%;
+        margin-top: 2px;
+    }
+    .search-popup-item {
+        padding: 8px 12px; cursor: pointer; font-size: 13px;
+        border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px;
+    }
+    .search-popup-item:last-child { border-bottom: none; }
+    .search-popup-item:hover { background: var(--bg-hover); }
+    .search-popup-code { font-weight: 700; color: var(--primary); font-size: 11px; }
+    .search-popup-meta { font-size: 11px; color: var(--text-muted); }
+</style>
+
+@code {
+    private string _vista        = "lista";
+    private string _filtroEstado = "";
+    private bool   _vistaMovil   = false;   // Mejora 4: toggle vista móvil/escritorio
+
+    private List<Factura>       _lista         = new();
+    private List<DetalleFactura> _detalleVer   = new();
+    private List<Bodega>        _bodegas        = new();
+    private List<Producto>      _productosBusq  = new();
+    private List<Cliente>       _clientesBusq   = new();
+
+    // Formulario nuevo/editar
+    private Factura     _factura       = new();
+    private DetalleFactura _lineaNueva = new();
+    private string      _clienteNombre = string.Empty;
+    private string      _busqCliente   = string.Empty;
+    private string      _busqProd      = string.Empty;
+    private int         _editId;
+    private string      _editNum       = string.Empty;
+    // Mapa productoId → stock para mostrar en grilla
+    private Dictionary<int, decimal> _stockMap = new();
+
+    // Vista detalle
+    private Factura? _pedidoSel;
+
+    // Modales
+    private Factura? _pedidoOp;
+    private bool     _mostrarModalEstado;
+    private bool     _mostrarModalFacturar;
+    private bool     _mostrarModalAnular;
+    private string   _nuevoEstado    = string.Empty;
+    private string   _cvFormaPago    = "EFECTIVO";
+    private string   _cvTipoPago     = "CONTADO";
+    private int      _cvDiasCredito  = 0;
+    private decimal  _cvMontoPagado  = 0;
+    private string   _motivoAnular   = string.Empty;
+
+    private bool   _guardando;
+    private string _msgLista  = string.Empty;
+    private bool   _errorLista;
+    private string _msgForm   = string.Empty;
+    private bool   _errorForm;
+    private string _msgModal  = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+        => await Task.WhenAll(Cargar(), CargarBodegas());
+
+    private async Task Cargar()
+    {
+        var estado = string.IsNullOrEmpty(_filtroEstado) ? null : _filtroEstado;
+        var r = await FacturaSvc.GetAllAsync(origen: "PEDIDO", estado: estado);
+        if (r.IsSuccess) _lista = r.Data!;
+        else { _msgLista = r.ErrorMessage; _errorLista = true; }
+    }
+
+    private async Task CargarBodegas()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // NAVEGACIÓN
+    // ──────────────────────────────────────────────────────────
+    private void NuevoPedido()
+    {
+        _factura       = new Factura
+        {
+            Origen       = "PEDIDO",
+            Estado       = "PENDIENTE",
+            UsuarioId    = Session.UsuarioId,
+            FechaEntrega = DateTime.Today   // fecha de entrega por defecto = hoy
+        };
+        _lineaNueva    = new DetalleFactura();
+        _busqCliente   = string.Empty;
+        _busqProd      = string.Empty;
+        _clienteNombre = string.Empty;
+        _msgForm       = string.Empty;
+        _stockMap      = new();
+        _vista         = "nuevo";
+    }
+
+    private async Task AbrirEditar(Factura f)
+    {
+        _editId        = f.Id;
+        _editNum       = f.NumeroFactura;
+        _clienteNombre = f.ClienteNombre;
+        _busqProd      = string.Empty;
+        _msgForm       = string.Empty;
+
+        _factura = new Factura
+        {
+            Id           = f.Id,
+            ClienteId    = f.ClienteId,
+            BodegaId     = f.BodegaId,
+            Observacion  = f.Observacion,
+            FechaEntrega = f.FechaEntrega,
+            UsuarioId    = Session.UsuarioId,
+            Origen       = "PEDIDO",
+            Estado       = f.Estado
+        };
+
+        var r = await FacturaSvc.GetDetalleAsync(f.Id);
+        _stockMap = new();
+        if (r.IsSuccess)
+        {
+            foreach (var d in r.Data!)
+            {
+                _factura.Detalle.Add(new DetalleFactura
+                {
+                    ProductoId          = d.ProductoId,
+                    ProductoCodigo      = d.ProductoCodigo,
+                    ProductoNombre      = d.ProductoNombre,
+                    Cantidad            = d.Cantidad,
+                    PrecioUnitario      = d.PrecioUnitario,
+                    CostoUnitario       = d.CostoUnitario,
+                    PorcentajeDescuento = d.PorcentajeDescuento,
+                    PorcentajeImpuesto  = d.PorcentajeImpuesto
+                });
+            }
+        }
+        _lineaNueva = new DetalleFactura();
+        _vista      = "editar";
+    }
+
+    private async Task AbrirDetalle(Factura f)
+    {
+        _pedidoSel = f;
+        var r = await FacturaSvc.GetDetalleAsync(f.Id);
+        if (r.IsSuccess) _detalleVer = r.Data!;
+        _vista = "detalle";
+    }
+
+    private void VolverLista()
+    {
+        _vista    = "lista";
+        _msgLista = string.Empty;
+        _ = Cargar();
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // BÚSQUEDA
+    // ──────────────────────────────────────────────────────────
+    private async Task BuscarCliente(ChangeEventArgs e)
+    {
+        _busqCliente = e.Value?.ToString() ?? string.Empty;
+        if (_busqCliente.Length < 2) { _clientesBusq.Clear(); return; }
+        var r = await ClienteSvc.SearchAsync(_busqCliente);
+        if (r.IsSuccess) _clientesBusq = r.Data!;
+    }
+
+    private void SeleccionarCliente(Cliente c)
+    {
+        _factura.ClienteId = c.Id;
+        _clienteNombre     = c.NombreCompleto;
+        _busqCliente       = c.NombreCompleto;
+        _clientesBusq.Clear();
+    }
+
+    private async Task BuscarProducto(ChangeEventArgs e)
+    {
+        _busqProd = e.Value?.ToString() ?? string.Empty;
+        if (_busqProd.Length < 2) { _productosBusq.Clear(); return; }
+        var r = await ProductoSvc.SearchAsync(_busqProd);
+        if (r.IsSuccess) _productosBusq = r.Data!.Where(p => p.Activo).ToList();
+    }
+
+    private void SeleccionarProducto(Producto p)
+    {
+        _lineaNueva = new DetalleFactura
+        {
+            ProductoId         = p.Id,
+            ProductoCodigo     = p.Codigo,
+            ProductoNombre     = p.Nombre,
+            PrecioUnitario     = p.PrecioVenta,   // precio bloqueado
+            CostoUnitario      = p.CostoPromedio > 0 ? p.CostoPromedio : p.PrecioCosto,
+            PorcentajeImpuesto = p.AplicaImpuesto ? p.PorcentajeImpuesto : 0,
+            Cantidad           = 1
+        };
+        if (!_stockMap.ContainsKey(p.Id)) _stockMap[p.Id] = p.StockActual;
+        _busqProd      = p.Nombre;
+        _productosBusq.Clear();
+    }
+
+    private void AgregarLinea()
+    {
+        if (_lineaNueva.ProductoId <= 0) { _msgForm = "Seleccione un producto."; _errorForm = true; return; }
+        if (_lineaNueva.Cantidad <= 0)   { _msgForm = "La cantidad debe ser mayor a cero."; _errorForm = true; return; }
+        _msgForm = string.Empty; _errorForm = false;
+
+        var existe = _factura.Detalle.FirstOrDefault(d => d.ProductoId == _lineaNueva.ProductoId);
+        if (existe != null)
+            existe.Cantidad += _lineaNueva.Cantidad;
+        else
+            _factura.Detalle.Add(_lineaNueva);
+
+        _lineaNueva = new DetalleFactura();
+        _busqProd   = string.Empty;
+    }
+
+    private void QuitarLinea(DetalleFactura d) => _factura.Detalle.Remove(d);
+
+    private decimal CalcularLinea(DetalleFactura d)
+    {
+        var sub  = d.Cantidad * d.PrecioUnitario;
+        var desc = sub * d.PorcentajeDescuento / 100;
+        var imp  = (sub - desc) * d.PorcentajeImpuesto / 100;
+        return sub - desc + imp;
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // GUARDAR PEDIDO
+    // ──────────────────────────────────────────────────────────
+    private async Task GuardarPedido()
+    {
+        _guardando = true;
+        _msgForm   = string.Empty;
+
+        try
+        {
+            if (_vista == "nuevo")
+            {
+                var r = await FacturaSvc.InsertAsync(_factura);
+                if (r.IsSuccess)
+                {
+                    _msgLista  = $"Pedido {r.Data.Numero} guardado correctamente.";
+                    _errorLista = false;
+                    VolverLista();
+                }
+                else { _msgForm = r.ErrorMessage; _errorForm = true; }
+            }
+            else
+            {
+                var r = await FacturaSvc.UpdatePedidoAsync(
+                    _editId, _factura.BodegaId, _factura.Observacion,
+                    _factura.FechaEntrega, Session.UsuarioId, _factura.Detalle);
+                if (r.IsSuccess)
+                {
+                    _msgLista   = "Pedido actualizado correctamente.";
+                    _errorLista = false;
+                    VolverLista();
+                }
+                else { _msgForm = r.ErrorMessage; _errorForm = true; }
+            }
+        }
+        finally { _guardando = false; }
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // MODALES
+    // ──────────────────────────────────────────────────────────
+    private void AbrirCambioEstado(Factura f)
+    {
+        _pedidoOp            = f;
+        _nuevoEstado         = string.Empty;
+        _msgModal            = string.Empty;
+        _mostrarModalEstado  = true;
+    }
+
+    private void AbrirFacturar(Factura f)
+    {
+        _pedidoOp             = f;
+        _cvFormaPago          = "EFECTIVO";
+        _cvTipoPago           = "CONTADO";
+        _cvDiasCredito        = 0;
+        _cvMontoPagado        = 0;
+        _msgModal             = string.Empty;
+        _mostrarModalFacturar = true;
+    }
+
+    private void AbrirAnular(Factura f)
+    {
+        _pedidoOp          = f;
+        _motivoAnular      = string.Empty;
+        _msgModal          = string.Empty;
+        _mostrarModalAnular = true;
+    }
+
+    private async Task CambiarEstado()
+    {
+        if (string.IsNullOrEmpty(_nuevoEstado)) { _msgModal = "Seleccione un estado."; return; }
+        _guardando = true;
+        var r = await FacturaSvc.CambiarEstadoAsync(_pedidoOp!.Id, _nuevoEstado, Session.UsuarioId);
+        _guardando = false;
+        if (r.IsSuccess)
+        {
+            _mostrarModalEstado = false;
+            await Cargar();
+        }
+        else _msgModal = r.ErrorMessage;
+    }
+
+    private async Task EmitirPedido()
+    {
+        _guardando = true;
+        var sesion = await CajaSvc.GetSesionActivaAsync(Session.UsuarioId);
+        var sesionId = sesion.IsSuccess ? sesion.Data?.Id : null;
+
+        var r = await FacturaSvc.EmitirAsync(
+            _pedidoOp!.Id, _cvFormaPago, _cvTipoPago, _cvDiasCredito,
+            _cvMontoPagado, sesionId, Session.UsuarioId);
+        _guardando = false;
+
+        if (r.IsSuccess)
+        {
+            _mostrarModalFacturar = false;
+            _msgLista  = $"Pedido {_pedidoOp.NumeroFactura} facturado correctamente.";
+            _errorLista = false;
+            await Cargar();
+        }
+        else _msgModal = r.ErrorMessage;
+    }
+
+    private async Task AnularPedido()
+    {
+        if (string.IsNullOrWhiteSpace(_motivoAnular)) { _msgModal = "Ingrese el motivo de anulación."; return; }
+        _guardando = true;
+        var r = await FacturaSvc.AnularAsync(_pedidoOp!.Id, Session.UsuarioId, _motivoAnular);
+        _guardando = false;
+        if (r.IsSuccess)
+        {
+            _mostrarModalAnular = false;
+            _msgLista   = $"Pedido {_pedidoOp.NumeroFactura} anulado.";
+            _errorLista = false;
+            await Cargar();
+        }
+        else _msgModal = r.ErrorMessage;
+    }
+
+    // ──────────────────────────────────────────────────────────
+    // HELPERS
+    // ──────────────────────────────────────────────────────────
+    private static string BadgeEstado(string e) => e switch
+    {
+        "EMITIDA"   => "badge-success",
+        "APROBADO"  => "badge-primary",
+        "PENDIENTE" => "badge-warning",
+        "ANULADO"   => "badge-danger",
+        _           => "badge-secondary"
+    };
+
+    private static IEnumerable<string> EstadosDisponibles(string actual) => actual switch
+    {
+        "PENDIENTE" => new[] { "APROBADO" },
+        "APROBADO"  => new[] { "PENDIENTE" },
+        _           => Array.Empty<string>()
+    };
+}

@@ -1,0 +1,83 @@
+@page "/inventario/stock-bajo"
+@inject ProductoService ProductoService
+
+<PageTitle>Stock Bajo — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title" style="color:#F59E0B">Stock Bajo Mínimo</div>
+        <div class="page-subtitle">@productos.Count productos requieren reposición</div>
+    </div>
+    <button class="btn btn-secondary" @onclick="CargarAsync">↺ Actualizar</button>
+</div>
+
+<!-- KPI -->
+<div style="display:flex;gap:16px;margin-bottom:16px">
+    <div class="kpi-card" style="min-width:180px">
+        <div class="kpi-label">Productos en alerta</div>
+        <div class="kpi-value text-danger">@productos.Count</div>
+    </div>
+    <div class="kpi-card" style="min-width:240px">
+        <div class="kpi-label">Costo estimado de reposición</div>
+        <div class="kpi-value text-orange">@deficitTotal.ToString("N2")</div>
+    </div>
+</div>
+
+@if (cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+else
+{
+    <div class="card" style="padding:0;overflow:hidden">
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Código</th>
+                        <th>Producto</th>
+                        <th>Categoría</th>
+                        <th>Stock Act.</th>
+                        <th>Stock Mín.</th>
+                        <th>Déficit</th>
+                        <th>Costo</th>
+                        <th>Precio</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in productos)
+                    {
+                        <tr class="@(p.StockActual == 0 ? "row-zero" : "")">
+                            <td>@p.Codigo</td>
+                            <td>@p.Nombre</td>
+                            <td>@p.CategoriaNombre</td>
+                            <td class="text-danger fw-bold">@p.StockActual.ToString("N2")</td>
+                            <td>@p.StockMinimo.ToString("N2")</td>
+                            <td class="text-orange fw-bold">@((p.StockMinimo - p.StockActual).ToString("N2"))</td>
+                            <td>@p.PrecioCosto.ToString("C2")</td>
+                            <td>@p.PrecioVenta.ToString("C2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private List<Producto> productos    = new();
+    private decimal        deficitTotal;
+    private bool           cargando;
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        var r = await ProductoService.GetStockBajoAsync();
+        cargando = false;
+        if (!r.IsSuccess) return;
+        productos    = r.Data!;
+        deficitTotal = productos.Sum(p => (p.StockMinimo - p.StockActual) * p.PrecioCosto);
+    }
+}

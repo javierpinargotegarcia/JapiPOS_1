@@ -1,0 +1,27 @@
+@using System.Net.Http
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.Components.Web
+@using static Microsoft.AspNetCore.Components.Web.RenderMode
+@using Microsoft.AspNetCore.Components.Web.Virtualization
+@using Microsoft.JSInterop
+@using Pos.Web
+@using Pos.Web.Core
+@using Pos.Web.Components
+@using Pos.Web.Components.Layout
+@using Pos.Web.Components.Shared
+@using global::Inventario.Domain.Inventario
+@using global::Clientes.Domain.Clientes
+@using global::Seguridad.Domain.Seguridad
+@using global::Inventario.Application.Services
+@using global::Seguridad.Application.Services
+@using global::Clientes.Application.Services
+@using global::Compras.Domain.Compras
+@using global::Compras.Application.Services
+@using global::Ventas.Domain.Ventas
+@using global::Ventas.Application.Services
+@using global::Contabilidad.Domain.Contabilidad
+@using global::Contabilidad.Application.Services
+@using global::Contabilidad.Application.Interfaces
+@using global::Seguridad.Application.Interfaces
+@using global::Seguridad.Infrastructure.Repositories

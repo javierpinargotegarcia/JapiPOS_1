@@ -1,0 +1,801 @@
+@page "/ventas/pedidos/mobile"
+@layout MobilePOSLayout
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Clientes.Application.Services
+@using global::Clientes.Domain.Clientes
+@using global::Ventas.Domain.Ventas
+@using global::Ventas.Application.Services
+@using Pos.Web.Components.Layout
+@inject PedidoService PedidoSvc
+@inject ProductoService ProductoSvc
+@inject BodegaService BodegaSvc
+@inject ClienteService ClienteSvc
+@inject Pos.Web.Core.SessionContext Session
+@inject NavigationManager Nav
+
+<PageTitle>Nuevo Pedido — Móvil</PageTitle>
+
+<style>
+    html, body { height: 100%; overflow: hidden; }
+
+    .mped-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        background: var(--bg);
+        color: var(--text);
+        overflow: hidden;
+        position: relative;
+    }
+
+    /* ── Header ── */
+    .mped-header {
+        flex-shrink: 0;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .mped-header-back {
+        background: var(--surface-alt);
+        border: none;
+        border-radius: 8px;
+        color: var(--text-muted);
+        font-size: 18px;
+        padding: 5px 10px;
+        cursor: pointer;
+        line-height: 1;
+        flex-shrink: 0;
+    }
+    .mped-header-title {
+        font-size: 16px;
+        font-weight: 700;
+        flex: 1;
+    }
+    .mped-header-badge {
+        background: rgba(0,201,167,0.15);
+        color: var(--primary);
+        border: 1px solid rgba(0,201,167,0.3);
+        border-radius: 99px;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 10px;
+        white-space: nowrap;
+    }
+
+    /* ── Barra cliente + bodega ── */
+    .mped-top-bar {
+        flex-shrink: 0;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        padding: 8px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        position: relative;
+    }
+    .mped-input {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 14px;
+        outline: none;
+    }
+    .mped-input:focus { border-color: var(--primary); }
+    .mped-select {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 14px;
+        outline: none;
+    }
+    .mped-dropdown {
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        z-index: 300;
+        max-height: 220px;
+        overflow-y: auto;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .mped-dropdown-item {
+        padding: 11px 14px;
+        cursor: pointer;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+    }
+    .mped-dropdown-item:last-child { border-bottom: none; }
+    .mped-dropdown-item:hover { background: var(--bg-hover); }
+    .mped-selected-tag {
+        font-size: 11px;
+        color: var(--success);
+        padding: 1px 4px;
+        display: block;
+    }
+
+    /* ── Búsqueda producto ── */
+    .mped-search {
+        flex-shrink: 0;
+        padding: 8px 12px 6px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        position: relative;
+    }
+    .mped-search-wrap { position: relative; }
+    .mped-search-icon {
+        position: absolute;
+        left: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: var(--text-muted);
+        font-size: 15px;
+        pointer-events: none;
+    }
+    .mped-search input {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 9px 36px 9px 36px;
+        font-size: 14px;
+        outline: none;
+    }
+    .mped-search input:focus { border-color: var(--primary); }
+    .mped-search-clear {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: none;
+        color: var(--text-muted);
+        font-size: 17px;
+        cursor: pointer;
+        padding: 0 4px;
+        line-height: 1;
+    }
+    .mped-results-dropdown {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(100% + 2px);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        z-index: 300;
+        max-height: 260px;
+        overflow-y: auto;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .mped-result-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 11px 14px;
+        cursor: pointer;
+        border-bottom: 1px solid var(--border);
+        gap: 12px;
+    }
+    .mped-result-item:last-child { border-bottom: none; }
+    .mped-result-item:hover { background: var(--bg-hover); }
+    .mped-result-name { font-size: 13px; font-weight: 600; }
+    .mped-result-code { font-size: 11px; color: var(--text-muted); }
+    .mped-result-price { font-size: 15px; font-weight: 700; color: var(--primary); white-space: nowrap; }
+    .mped-result-stock { font-size: 11px; color: var(--text-muted); }
+
+    /* ── Grid productos ── */
+    .mped-products {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px;
+        -webkit-overflow-scrolling: touch;
+    }
+    .mped-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+    }
+    .mped-product-card {
+        background: var(--surface);
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 13px 11px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        position: relative;
+        overflow: hidden;
+        -webkit-tap-highlight-color: transparent;
+        user-select: none;
+    }
+    .mped-product-card:active { background: var(--bg-hover); border-color: var(--primary); }
+    .mped-product-badge {
+        position: absolute;
+        top: 7px;
+        right: 7px;
+        background: var(--primary);
+        color: #000;
+        font-size: 10px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 99px;
+    }
+    .mped-product-icon { font-size: 26px; }
+    .mped-product-name {
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .mped-product-code { font-size: 10px; color: var(--text-muted); }
+    .mped-product-price { font-size: 16px; font-weight: 700; color: var(--primary); margin-top: auto; }
+    .mped-product-stock { font-size: 10px; color: var(--text-muted); }
+
+    /* ── Barra inferior ── */
+    .mped-cart-bar {
+        flex-shrink: 0;
+        background: var(--primary);
+        color: #000;
+        padding: 13px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        user-select: none;
+    }
+    .mped-cart-bar:active { filter: brightness(0.9); }
+    .mped-cart-bar-badge {
+        background: rgba(0,0,0,0.22);
+        border-radius: 99px;
+        padding: 3px 10px;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .mped-cart-bar-label { font-size: 15px; font-weight: 700; }
+    .mped-cart-bar-total { font-size: 17px; font-weight: 700; }
+
+    /* ── Drawer ── */
+    .mped-drawer-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,0.55);
+        z-index: 400;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+    }
+    .mped-drawer {
+        background: var(--surface);
+        border-radius: 18px 18px 0 0;
+        max-height: 90dvh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+    .mped-drawer-handle {
+        flex-shrink: 0;
+        padding: 10px;
+        display: flex;
+        justify-content: center;
+    }
+    .mped-drawer-handle-bar {
+        width: 40px;
+        height: 4px;
+        background: var(--border);
+        border-radius: 99px;
+    }
+    .mped-drawer-header {
+        flex-shrink: 0;
+        padding: 0 16px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--border);
+    }
+    .mped-drawer-title { font-size: 16px; font-weight: 700; }
+    .mped-drawer-close {
+        background: var(--surface-alt);
+        border: none;
+        border-radius: 8px;
+        color: var(--text-muted);
+        font-size: 18px;
+        padding: 4px 10px;
+        cursor: pointer;
+        line-height: 1;
+    }
+    .mped-drawer-body {
+        flex: 1;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    /* ── Líneas del pedido ── */
+    .mped-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+    }
+    .mped-line:last-child { border-bottom: none; }
+    .mped-line-info { flex: 1; min-width: 0; }
+    .mped-line-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mped-line-price { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .mped-line-controls { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .mped-qty-btn {
+        width: 32px; height: 32px;
+        border-radius: 8px;
+        border: 1.5px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 19px;
+        font-weight: 700;
+        cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        line-height: 1;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .mped-qty-btn:active { background: var(--surface-alt); }
+    .mped-qty-val { min-width: 26px; text-align: center; font-size: 14px; font-weight: 700; }
+    .mped-del-btn {
+        width: 32px; height: 32px;
+        border-radius: 8px;
+        border: none;
+        background: rgba(239,68,68,0.12);
+        color: var(--danger);
+        font-size: 15px;
+        cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .mped-del-btn:active { background: rgba(239,68,68,0.25); }
+    .mped-line-total { font-size: 14px; font-weight: 700; color: var(--success); min-width: 60px; text-align: right; flex-shrink: 0; }
+
+    /* ── Footer del drawer ── */
+    .mped-drawer-footer {
+        flex-shrink: 0;
+        border-top: 1px solid var(--border);
+        padding: 14px 16px;
+        background: var(--surface);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .mped-totals-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+    .mped-totals-row.grand {
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--text);
+        margin-top: 6px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+    }
+    .mped-totals-row.grand span:last-child { color: var(--primary); }
+    .mped-obs-input {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 13px;
+        outline: none;
+        resize: none;
+    }
+    .mped-obs-input:focus { border-color: var(--primary); }
+    .mped-confirm-btn {
+        width: 100%;
+        background: var(--primary);
+        color: #000;
+        border: none;
+        border-radius: 12px;
+        font-size: 16px;
+        font-weight: 700;
+        padding: 14px;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .mped-confirm-btn:disabled { opacity: 0.5; cursor: default; }
+    .mped-confirm-btn:active:not(:disabled) { filter: brightness(0.9); }
+
+    /* ── Alert ── */
+    .mped-alert {
+        background: rgba(239,68,68,0.12);
+        border: 1px solid var(--danger);
+        color: var(--danger);
+        border-radius: 8px;
+        padding: 10px 14px;
+        font-size: 13px;
+    }
+
+    /* ── Empty state ── */
+    .mped-empty {
+        text-align: center;
+        padding: 40px 20px;
+        color: var(--text-muted);
+    }
+    .mped-empty-icon { font-size: 40px; margin-bottom: 12px; }
+    .mped-empty-text { font-size: 14px; }
+</style>
+
+<div class="mped-shell">
+
+    <!-- HEADER -->
+    <div class="mped-header">
+        <button class="mped-header-back" @onclick='() => Nav.NavigateTo("/ventas/pedidos")'>←</button>
+        <span class="mped-header-title">Nuevo Pedido</span>
+        @if (_carrito.Count > 0)
+        {
+            var headerTotal = CalcularTotal();
+            <span class="mped-header-badge">@_carrito.Count art. · $@headerTotal.ToString("N2")</span>
+        }
+    </div>
+
+    <!-- CLIENTE + BODEGA -->
+    <div class="mped-top-bar">
+        <!-- Cliente -->
+        <div style="position:relative">
+            <input class="mped-input" placeholder="👤 Buscar cliente (mín. 2 caracteres)..."
+                   @bind="_busqCliente" @oninput="BuscarCliente" />
+            @if (_clientesBusq.Count > 0)
+            {
+                <div class="mped-dropdown" style="top:calc(100% + 4px)">
+                    @foreach (var c in _clientesBusq)
+                    {
+                        <div class="mped-dropdown-item" @onclick="() => SeleccionarCliente(c)">
+                            <strong>@c.Identificacion</strong> — @c.NombreCompleto
+                        </div>
+                    }
+                </div>
+            }
+            @if (_clienteId > 0)
+            {
+                <span class="mped-selected-tag">✔ @_clienteNombre</span>
+            }
+        </div>
+        <!-- Bodega -->
+        <select class="mped-select" @bind="_bodegaId">
+            <option value="0">🏭 Seleccione bodega...</option>
+            @foreach (var b in _bodegas)
+            {
+                <option value="@b.Id">@b.Nombre</option>
+            }
+        </select>
+    </div>
+
+    <!-- BÚSQUEDA PRODUCTO -->
+    <div class="mped-search">
+        <div class="mped-search-wrap" style="position:relative">
+            <span class="mped-search-icon">🔍</span>
+            <input placeholder="Buscar por código o nombre..."
+                   @bind="_busqProd" @oninput="BuscarProducto"
+                   @onkeydown="OnKeyDown" />
+            @if (!string.IsNullOrEmpty(_busqProd))
+            {
+                <button class="mped-search-clear" @onclick="LimpiarBusqueda">✕</button>
+            }
+            @if (_productosBusq.Count > 0)
+            {
+                <div class="mped-results-dropdown">
+                    @foreach (var p in _productosBusq)
+                    {
+                        <div class="mped-result-item" @onclick="() => AgregarProducto(p)">
+                            <div>
+                                <div class="mped-result-name">@p.Nombre</div>
+                                <div class="mped-result-code">@p.Codigo</div>
+                            </div>
+                            <div style="text-align:right">
+                                <div class="mped-result-price">$@p.PrecioVenta.ToString("N2")</div>
+                                <div class="mped-result-stock">Stock: @p.StockActual.ToString("N2")</div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- GRID PRODUCTOS RECIENTES -->
+    <div class="mped-products" @onclick="CerrarDropdowns">
+        @if (_productosRecientes.Count == 0)
+        {
+            <div class="mped-empty">
+                <div class="mped-empty-icon">📋</div>
+                <div class="mped-empty-text">Busca un producto para comenzar el pedido</div>
+            </div>
+        }
+        else
+        {
+            <div class="mped-grid">
+                @foreach (var p in _productosRecientes)
+                {
+                    var enCarrito = _carrito.FirstOrDefault(x => x.ProductoId == p.Id);
+                    <div class="mped-product-card" @onclick="() => AgregarProducto(p)">
+                        @if (enCarrito != null)
+                        {
+                            <span class="mped-product-badge">@enCarrito.Cantidad.ToString("G")</span>
+                        }
+                        <div class="mped-product-icon">📦</div>
+                        <div class="mped-product-name">@p.Nombre</div>
+                        <div class="mped-product-code">@p.Codigo</div>
+                        <div class="mped-product-price">$@p.PrecioVenta.ToString("N2")</div>
+                        <div class="mped-product-stock">Stock: @p.StockActual.ToString("N2")</div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- BARRA INFERIOR CARRITO -->
+    @if (_carrito.Count > 0)
+    {
+        var barTotal = CalcularTotal();
+        <div class="mped-cart-bar" @onclick="AbrirDrawer">
+            <span class="mped-cart-bar-badge">@_carrito.Count</span>
+            <span class="mped-cart-bar-label">Ver pedido</span>
+            <span class="mped-cart-bar-total">$@barTotal.ToString("N2")</span>
+        </div>
+    }
+
+</div>
+
+<!-- DRAWER: Líneas del pedido -->
+@if (_mostrarDrawer)
+{
+    var dTotal    = CalcularTotal();
+    var dImpuesto = CalcularImpuesto();
+    var dSubtotal = CalcularSubtotal();
+    <div class="mped-drawer-overlay" @onclick="CerrarDrawer">
+        <div class="mped-drawer" @onclick:stopPropagation="true">
+            <div class="mped-drawer-handle"><div class="mped-drawer-handle-bar"></div></div>
+            <div class="mped-drawer-header">
+                <span class="mped-drawer-title">Pedido (@_carrito.Count artículo@(_carrito.Count == 1 ? "" : "s"))</span>
+                <button class="mped-drawer-close" @onclick="CerrarDrawer">✕</button>
+            </div>
+            <div class="mped-drawer-body">
+                @foreach (var item in _carrito)
+                {
+                    var lineTot = CalcularLinea(item);
+                    <div class="mped-line">
+                        <div class="mped-line-info">
+                            <div class="mped-line-name">@item.ProductoNombre</div>
+                            <div class="mped-line-price">$@item.PrecioUnitario.ToString("N2") · IVA @item.PorcentajeImpuesto.ToString("G")%</div>
+                        </div>
+                        <div class="mped-line-controls">
+                            <button class="mped-qty-btn" @onclick="() => Decrementar(item)">−</button>
+                            <span class="mped-qty-val">@item.Cantidad.ToString("G")</span>
+                            <button class="mped-qty-btn" @onclick="() => Incrementar(item)">+</button>
+                            <button class="mped-del-btn" @onclick="() => Quitar(item)">✕</button>
+                        </div>
+                        <div class="mped-line-total">$@lineTot.ToString("N2")</div>
+                    </div>
+                }
+            </div>
+            <div class="mped-drawer-footer">
+                <div class="mped-totals-row"><span>Subtotal</span><span>$@dSubtotal.ToString("N2")</span></div>
+                <div class="mped-totals-row"><span>IVA</span><span>$@dImpuesto.ToString("N2")</span></div>
+                <div class="mped-totals-row grand"><span>TOTAL</span><span>$@dTotal.ToString("N2")</span></div>
+                <textarea class="mped-obs-input" rows="2" placeholder="Observación (opcional)..."
+                          @bind="_observacion"></textarea>
+                @if (!string.IsNullOrEmpty(_msg))
+                {
+                    <div class="mped-alert">@_msg</div>
+                }
+                <button class="mped-confirm-btn" @onclick="GuardarPedido" disabled="@_guardando">
+                    @(_guardando ? "Guardando..." : $"GUARDAR PEDIDO · ${dTotal.ToString("N2")}")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ÉXITO -->
+@if (_mostrarExito)
+{
+    <div style="position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:600;display:flex;align-items:center;justify-content:center;padding:20px">
+        <div style="background:var(--surface);border-radius:18px;padding:32px 24px;max-width:320px;width:100%;text-align:center">
+            <div style="font-size:56px;margin-bottom:14px">✅</div>
+            <div style="font-size:18px;font-weight:700;margin-bottom:8px">¡Pedido creado!</div>
+            <div style="font-size:26px;font-weight:700;color:var(--primary);margin-bottom:6px">@_ultimoNumero</div>
+            <div style="color:var(--text-muted);font-size:13px;margin-bottom:24px">
+                Estado: <strong style="color:var(--warning)">PENDIENTE</strong>
+            </div>
+            <button class="mped-confirm-btn" @onclick="NuevoPedido">Nuevo Pedido</button>
+            <button style="width:100%;margin-top:8px;background:none;border:1px solid var(--border);border-radius:12px;color:var(--text);padding:12px;cursor:pointer;font-size:14px"
+                    @onclick='() => Nav.NavigateTo("/ventas/pedidos")'>
+                Ver lista de pedidos
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    private List<DetallePedido> _carrito          = new();
+    private List<Producto>      _productosBusq    = new();
+    private List<Producto>      _productosRecientes = new();
+    private List<Cliente>       _clientesBusq     = new();
+    private List<Bodega>        _bodegas          = new();
+
+    private int     _clienteId     = 0;
+    private string  _clienteNombre = string.Empty;
+    private string  _busqCliente   = string.Empty;
+    private string  _busqProd      = string.Empty;
+    private int     _bodegaId      = 0;
+    private string  _observacion   = string.Empty;
+    private decimal _ivaDefault    = 15;
+
+    private bool    _mostrarDrawer;
+    private bool    _mostrarExito;
+    private bool    _guardando;
+    private string  _msg          = string.Empty;
+    private string  _ultimoNumero = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    private async Task BuscarCliente(ChangeEventArgs e)
+    {
+        _busqCliente = e.Value?.ToString() ?? string.Empty;
+        if (_busqCliente.Length < 2) { _clientesBusq.Clear(); return; }
+        var r = await ClienteSvc.SearchAsync(_busqCliente);
+        if (r.IsSuccess) _clientesBusq = r.Data ?? new();
+    }
+
+    private void SeleccionarCliente(Cliente c)
+    {
+        _clienteId     = c.Id;
+        _clienteNombre = c.NombreCompleto;
+        _busqCliente   = c.NombreCompleto;
+        _clientesBusq.Clear();
+    }
+
+    private async Task BuscarProducto(ChangeEventArgs e)
+    {
+        _busqProd = e.Value?.ToString() ?? string.Empty;
+        if (_busqProd.Length < 2) { _productosBusq.Clear(); return; }
+        var r = await ProductoSvc.SearchAsync(_busqProd);
+        if (r.IsSuccess) _productosBusq = r.Data ?? new();
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") LimpiarBusqueda();
+    }
+
+    private void LimpiarBusqueda()
+    {
+        _busqProd = string.Empty;
+        _productosBusq.Clear();
+    }
+
+    private void CerrarDropdowns()
+    {
+        _productosBusq.Clear();
+        _clientesBusq.Clear();
+    }
+
+    private void AgregarProducto(Producto p)
+    {
+        _productosBusq.Clear();
+        _busqProd = string.Empty;
+
+        if (!_productosRecientes.Any(x => x.Id == p.Id))
+        {
+            _productosRecientes.Insert(0, p);
+            if (_productosRecientes.Count > 10)
+                _productosRecientes.RemoveAt(_productosRecientes.Count - 1);
+        }
+
+        var existente = _carrito.FirstOrDefault(x => x.ProductoId == p.Id);
+        if (existente != null)
+            existente.Cantidad += 1;
+        else
+            _carrito.Add(new DetallePedido
+            {
+                ProductoId         = p.Id,
+                ProductoCodigo     = p.Codigo,
+                ProductoNombre     = p.Nombre,
+                Cantidad           = 1,
+                PrecioUnitario     = p.PrecioVenta,
+                PorcentajeImpuesto = _ivaDefault
+            });
+    }
+
+    private void Quitar(DetallePedido item)    => _carrito.Remove(item);
+    private void Incrementar(DetallePedido item) => item.Cantidad += 1;
+    private void Decrementar(DetallePedido item)
+    {
+        if (item.Cantidad > 1) item.Cantidad -= 1;
+        else _carrito.Remove(item);
+    }
+
+    private decimal CalcularLinea(DetallePedido d)
+    {
+        var net = d.Cantidad * d.PrecioUnitario;
+        return net + net * d.PorcentajeImpuesto / 100;
+    }
+    private decimal CalcularSubtotal()  => _carrito.Sum(d => d.Cantidad * d.PrecioUnitario);
+    private decimal CalcularImpuesto()  => _carrito.Sum(d => d.Cantidad * d.PrecioUnitario * d.PorcentajeImpuesto / 100);
+    private decimal CalcularTotal()     => _carrito.Sum(d => CalcularLinea(d));
+
+    private void AbrirDrawer()  { _msg = string.Empty; _mostrarDrawer = true; }
+    private void CerrarDrawer() { _mostrarDrawer = false; }
+
+    private async Task GuardarPedido()
+    {
+        _msg = string.Empty;
+        if (_clienteId <= 0)      { _msg = "Seleccione un cliente."; return; }
+        if (_bodegaId <= 0)       { _msg = "Seleccione la bodega.";  return; }
+        if (_carrito.Count == 0)  { _msg = "Agregue al menos un producto."; return; }
+
+        _guardando = true;
+        var pedido = new Pedido
+        {
+            ClienteId   = _clienteId,
+            ClienteNombre = _clienteNombre,
+            BodegaId    = _bodegaId,
+            UsuarioId   = Session.UsuarioId,
+            Observacion = _observacion,
+            Detalle     = _carrito.ToList()
+        };
+
+        var r = await PedidoSvc.InsertAsync(pedido);
+        _guardando = false;
+
+        if (r.IsSuccess)
+        {
+            _ultimoNumero  = r.Data.Numero;
+            _mostrarDrawer = false;
+            _mostrarExito  = true;
+        }
+        else
+        {
+            _msg = r.ErrorMessage ?? "Error al guardar el pedido.";
+        }
+    }
+
+    private void NuevoPedido()
+    {
+        _mostrarExito       = false;
+        _mostrarDrawer      = false;
+        _carrito.Clear();
+        _productosRecientes.Clear();
+        _busqProd           = string.Empty;
+        _busqCliente        = string.Empty;
+        _clienteId          = 0;
+        _clienteNombre      = string.Empty;
+        _bodegaId           = 0;
+        _observacion        = string.Empty;
+        _msg                = string.Empty;
+    }
+}

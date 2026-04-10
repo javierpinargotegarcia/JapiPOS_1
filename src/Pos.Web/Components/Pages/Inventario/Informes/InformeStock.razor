@@ -1,0 +1,222 @@
+@page "/inventario/informes/stock"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@using Pos.Web.Core
+@inject ProductoService ProductoSvc
+@inject CategoriaService CategoriaSvc
+@inject BodegaService BodegaSvc
+@inject SucursalService SucursalSvc
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Informe Stock General</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">📊 Stock General</div>
+        <div class="page-subtitle">Existencias y valorización por producto</div>
+    </div>
+    <div style="display:flex;gap:8px">
+        <button class="btn btn-secondary" @onclick="ExportarExcel">📥 Excel</button>
+        <button class="btn btn-secondary" @onclick="Imprimir">🖨 Imprimir</button>
+    </div>
+</div>
+
+<!-- Filtros -->
+<div class="filters-bar">
+    <span class="filter-label">Producto:</span>
+    <input type="text" class="form-control" style="width:200px" placeholder="Buscar producto…"
+           @bind="_productoBusqueda" @bind:event="oninput" />
+
+    <span class="filter-label">Sucursal:</span>
+    <select class="form-control" style="width:180px" value="@_sucursalId" @onchange="OnSucursalChanged">
+        <option value="0">Todas</option>
+        @foreach (var s in _sucursales)
+        {
+            <option value="@s.Id">@s.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Bodega:</span>
+    <select class="form-control" style="width:160px" @bind="_bodegaId">
+        <option value="0">Todas</option>
+        @foreach (var b in _bodegasFiltradas)
+        {
+            <option value="@b.Id">@b.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Categoría:</span>
+    <select class="form-control" style="width:180px" @bind="_catFiltro">
+        <option value="0">Todas</option>
+        @foreach (var c in _categorias)
+        {
+            <option value="@c.Id">@c.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Stock:</span>
+    <select class="form-control" style="width:150px" @bind="_stockFiltro">
+        <option value="todos">Todos</option>
+        <option value="bajo">Bajo mínimo</option>
+        <option value="ok">Normal</option>
+        <option value="cero">Sin stock</option>
+    </select>
+
+    <button class="btn btn-secondary btn-sm" @onclick="Aplicar">🔍 Aplicar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+<div class="card" style="padding:0;overflow:hidden;margin-top:8px">
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Código</th>
+                    <th>Producto</th>
+                    <th>Categoría</th>
+                    <th>Unidad</th>
+                    <th style="text-align:right">Stock</th>
+                    <th style="text-align:right">Mín.</th>
+                    <th style="text-align:right">P. Costo</th>
+                    <th style="text-align:right">Costo Prom.</th>
+                    <th style="text-align:right">P. Venta</th>
+                    <th style="text-align:right">Valor Inventario</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in _lista)
+                {
+                    var valorInv = p.StockActual * p.CostoPromedio;
+                    var bajMin   = p.StockActual < p.StockMinimo;
+                    <tr class="@(p.StockActual == 0 ? "row-sal" : bajMin ? "row-bajo" : "")">
+                        <td style="font-size:12px;color:var(--text-muted)">@p.Codigo</td>
+                        <td>
+                            @p.Nombre
+                            @if (p.StockActual == 0)
+                            { <span class="badge badge-danger" style="margin-left:6px;font-size:10px">SIN STOCK</span> }
+                            else if (bajMin)
+                            { <span class="badge badge-warning" style="margin-left:6px;font-size:10px">BAJO</span> }
+                        </td>
+                        <td class="text-muted">@p.CategoriaNombre</td>
+                        <td class="text-muted">@p.UnidadMedidaNombre</td>
+                        <td style="text-align:right;font-weight:600">@p.StockActual.ToString("N2")</td>
+                        <td style="text-align:right;color:var(--text-muted)">@p.StockMinimo.ToString("N2")</td>
+                        <td style="text-align:right;color:var(--orange)">$@p.PrecioCosto.ToString("N4")</td>
+                        <td style="text-align:right">$@p.CostoPromedio.ToString("N4")</td>
+                        <td style="text-align:right">$@p.PrecioVenta.ToString("N4")</td>
+                        <td style="text-align:right;font-weight:700">$@valorInv.ToString("N2")</td>
+                    </tr>
+                }
+                @if (!_lista.Any())
+                {
+                    <tr><td colspan="9" style="text-align:center;padding:32px;color:var(--text-muted)">Sin registros</td></tr>
+                }
+            </tbody>
+            @if (_lista.Any())
+            {
+                <tfoot>
+                    <tr style="background:var(--surface-2);font-weight:700;border-top:2px solid var(--border)">
+                        <td colspan="4">TOTAL (@_lista.Count productos)</td>
+                        <td style="text-align:right">@_lista.Sum(p => p.StockActual).ToString("N2")</td>
+                        <td colspan="4"></td>
+                        <td style="text-align:right;font-size:15px">$@_lista.Sum(p => p.StockActual * p.CostoPromedio).ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            }
+        </table>
+    </div>
+</div>
+
+@if (_sucursalId > 0 || _bodegaId > 0)
+{
+    <div style="margin-top:8px;font-size:12px;color:var(--text-muted)">
+        * El stock mostrado es el total global del producto. El filtro de sucursal/bodega estará disponible en la próxima versión con stock por bodega.
+    </div>
+}
+
+@code {
+    private List<Producto>   _todos            = new();
+    private List<Producto>   _lista            = new();
+    private List<Categoria>  _categorias       = new();
+    private List<Sucursal>   _sucursales       = new();
+    private List<Bodega>     _bodegas          = new();
+    private List<Bodega>     _bodegasFiltradas = new();
+
+    private int    _catFiltro       = 0;
+    private string _stockFiltro    = "todos";
+    private int    _sucursalId     = 0;
+    private int    _bodegaId       = 0;
+    private string _productoBusqueda = string.Empty;
+    private string _error          = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tp = ProductoSvc.GetAllAsync();
+        var tc = CategoriaSvc.GetAllAsync();
+        var ts = SucursalSvc.GetAllAsync();
+        var tb = BodegaSvc.GetAllAsync();
+        await Task.WhenAll(tp, tc, ts, tb);
+
+        if (tp.Result.IsSuccess) { _todos = tp.Result.Data!; _lista = _todos; }
+        else _error = tp.Result.ErrorMessage ?? "Error al cargar productos.";
+        if (tc.Result.IsSuccess) _categorias       = tc.Result.Data!;
+        if (ts.Result.IsSuccess) _sucursales       = ts.Result.Data!.Where(x => x.Activo).ToList();
+        if (tb.Result.IsSuccess) { _bodegas = tb.Result.Data!; _bodegasFiltradas = _bodegas; }
+    }
+
+    private void OnSucursalChanged(ChangeEventArgs e)
+    {
+        _sucursalId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        _bodegaId   = 0;
+        _bodegasFiltradas = _sucursalId == 0
+            ? _bodegas
+            : _bodegas.Where(b => b.SucursalId == _sucursalId).ToList();
+    }
+
+    private void Aplicar()
+    {
+        var busq = _productoBusqueda.Trim().ToLowerInvariant();
+        _lista = _todos
+            .Where(p => string.IsNullOrEmpty(busq) ||
+                        p.Nombre.ToLowerInvariant().Contains(busq) ||
+                        p.Codigo.ToLowerInvariant().Contains(busq))
+            .Where(p => _catFiltro == 0 || p.CategoriaId == _catFiltro)
+            .Where(p => _stockFiltro switch
+            {
+                "bajo" => p.StockActual < p.StockMinimo && p.StockActual > 0,
+                "cero" => p.StockActual == 0,
+                "ok"   => p.StockActual >= p.StockMinimo,
+                _      => true
+            })
+            .OrderBy(p => p.Nombre)
+            .ToList();
+    }
+
+    private async Task ExportarExcel()
+    {
+        var fecha = DateTime.Today.ToString("yyyyMMdd");
+        await ExcelSvc.ExportarAsync(
+            $"stock_{fecha}.xlsx",
+            "Stock General",
+            _lista,
+            new ExcelColumna<Producto>[]
+            {
+                new("Código",           p => p.Codigo),
+                new("Producto",         p => p.Nombre),
+                new("Categoría",        p => p.CategoriaNombre),
+                new("Unidad",           p => p.UnidadMedidaNombre),
+                new("Stock",            p => p.StockActual,                "#,##0.00"),
+                new("Stock Mínimo",     p => p.StockMinimo,                "#,##0.00"),
+                new("P. Costo",         p => p.PrecioCosto,                "#,##0.0000"),
+                new("Costo Promedio",   p => p.CostoPromedio,              "#,##0.0000"),
+                new("Precio Venta",     p => p.PrecioVenta,                "#,##0.0000"),
+                new("Valor Inventario", p => p.StockActual * p.CostoPromedio, "#,##0.00"),
+            });
+    }
+
+    private void Imprimir() { }
+}

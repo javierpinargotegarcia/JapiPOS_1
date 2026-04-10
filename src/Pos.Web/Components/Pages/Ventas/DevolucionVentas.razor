@@ -1,0 +1,400 @@
+@page "/ventas/devoluciones"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Clientes.Application.Services
+@using global::Clientes.Domain.Clientes
+@inject DevolucionVentaService DevSvc
+@inject FacturaService FacturaSvc
+@inject ProductoService ProductoSvc
+@inject BodegaService BodegaSvc
+@inject ClienteService ClienteSvc
+@inject Pos.Web.Core.SessionContext Session
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Devoluciones de Ventas</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Devoluciones de Ventas</div>
+        <div class="page-subtitle">Registro y seguimiento de devoluciones de clientes</div>
+    </div>
+    <button class="btn btn-primary" @onclick="NuevaDevolucion">+ Nueva Devolución</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<!-- Filtros -->
+<div class="filters-bar">
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Estado:</span>
+    <select class="form-control" style="width:140px" @bind="_estadoFiltro">
+        <option value="">Todos</option>
+        <option value="PROCESADA">Procesada</option>
+        <option value="ANULADA">Anulada</option>
+    </select>
+    <button class="btn btn-secondary btn-sm" @onclick="Cargar">Consultar</button>
+    <button class="btn btn-secondary btn-sm" @onclick="ExportarExcel" disabled="@(!_devoluciones.Any())">📥 Excel</button>
+</div>
+
+<!-- Listado -->
+<div class="card" style="padding:0">
+    <table>
+        <thead>
+            <tr>
+                <th>N° Devolución</th>
+                <th>Factura</th>
+                <th>Cliente</th>
+                <th>Bodega</th>
+                <th>Fecha</th>
+                <th>Motivo</th>
+                <th style="text-align:right">Total</th>
+                <th>Estado</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var d in _devoluciones)
+            {
+                <tr>
+                    <td style="font-weight:600;color:var(--primary)">@d.NumeroDevolucion</td>
+                    <td style="color:var(--text-muted)">@d.FacturaNumero</td>
+                    <td>@d.ClienteNombre</td>
+                    <td style="font-size:12px">@d.BodegaNombre</td>
+                    <td style="font-size:12px">@d.FechaDevolucion.ToString("dd/MM/yyyy")</td>
+                    <td style="font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">@d.Motivo</td>
+                    <td style="text-align:right;font-weight:600">$@d.Total.ToString("N2")</td>
+                    <td>
+                        <span class="badge @(d.Estado == "PROCESADA" ? "badge-success" : "badge-secondary")">
+                            @d.Estado
+                        </span>
+                    </td>
+                    <td>
+                        @if (d.Estado == "PROCESADA")
+                        {
+                            <button class="btn btn-sm btn-danger" @onclick="() => ConfirmarAnular(d)">Anular</button>
+                        }
+                    </td>
+                </tr>
+            }
+            @if (!_devoluciones.Any())
+            {
+                <tr><td colspan="9" style="text-align:center;padding:32px;color:var(--text-muted)">
+                    Sin devoluciones en el período. Use "Consultar" para buscar.
+                </td></tr>
+            }
+        </tbody>
+    </table>
+    @if (_cargando) { <div class="loading-bar"><div class="loading-bar-inner"></div></div> }
+</div>
+
+<!-- Modal Nueva Devolución -->
+@if (_mostrarForm)
+{
+    <div class="modal-backdrop" @onclick="CerrarForm"></div>
+    <div class="modal" style="max-width:760px">
+        <div class="modal-header">
+            <strong>Nueva Devolución de Venta</strong>
+            <button class="btn btn-secondary btn-sm" @onclick="CerrarForm">✕</button>
+        </div>
+        <div class="modal-body">
+
+            <!-- Paso 1: Buscar factura -->
+            <div class="form-group" style="position:relative">
+                <label class="form-label">Factura *</label>
+                <div style="display:flex;gap:8px">
+                    <input class="form-control" placeholder="N° factura o nombre cliente..."
+                           value="@_busqFactura" @oninput="BuscarFacturas" style="flex:1" />
+                    @if (_facturaSeleccionada != null)
+                    {
+                        <span style="align-self:center;color:var(--success);font-weight:700">✓ @_facturaSeleccionada.NumeroFactura</span>
+                    }
+                </div>
+                @if (_facturasSugeridas.Any())
+                {
+                    <div class="search-popup">
+                        @foreach (var f in _facturasSugeridas)
+                        {
+                            <div class="search-popup-item" @onclick="() => SeleccionarFactura(f)">
+                                <span class="search-popup-code">@f.NumeroFactura</span>
+                                <span class="search-popup-meta">@f.ClienteNombre — $@f.Total.ToString("N2") — @f.FechaEmision.ToString("dd/MM/yy")</span>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (_facturaSeleccionada != null && _detalleFactura.Any())
+            {
+                <!-- Bodega -->
+                <div class="form-group">
+                    <label class="form-label">Bodega devolución *</label>
+                    <select class="form-control" @bind="_formBodegaId">
+                        <option value="0">-- Seleccione --</option>
+                        @foreach (var b in _bodegas)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <!-- Motivo -->
+                <div class="form-group">
+                    <label class="form-label">Motivo *</label>
+                    <input class="form-control" @bind="_formMotivo" placeholder="Indique el motivo de la devolución..." />
+                </div>
+
+                <!-- Productos de la factura -->
+                <div class="card" style="padding:0;margin-bottom:12px">
+                    <div class="card-header"><strong>Seleccione productos a devolver</strong></div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th></th>
+                                <th>Producto</th>
+                                <th style="text-align:right">Facturado</th>
+                                <th style="text-align:right">A devolver</th>
+                                <th style="text-align:right">Precio</th>
+                                <th style="text-align:right">Subtotal</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _detalleFactura)
+                            {
+                                var selec = _seleccion.ContainsKey(item.ProductoId);
+                                var cantDev = selec ? _cantidades[item.ProductoId] : 0m;
+                                <tr>
+                                    <td>
+                                        <input type="checkbox" checked="@selec"
+                                               @onchange="e => ToggleProducto(item, (bool)e.Value!)" />
+                                    </td>
+                                    <td>@item.ProductoNombre</td>
+                                    <td style="text-align:right;color:var(--text-muted)">@item.Cantidad.ToString("N2")</td>
+                                    <td style="text-align:right">
+                                        @if (selec)
+                                        {
+                                            <input type="number" class="form-control" style="width:80px;display:inline"
+                                                   min="0.01" max="@item.Cantidad" step="0.01"
+                                                   value="@_cantidades[item.ProductoId]"
+                                                   @onchange="e => SetCantidad(item.ProductoId, e.Value)" />
+                                        }
+                                        else { <span style="color:var(--text-muted)">—</span> }
+                                    </td>
+                                    <td style="text-align:right">$@item.PrecioUnitario.ToString("N2")</td>
+                                    <td style="text-align:right;font-weight:@(selec ? "600" : "400")">
+                                        $@((selec ? cantDev * item.PrecioUnitario : 0).ToString("N2"))
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <div style="text-align:right;font-size:15px;font-weight:700;margin-bottom:8px">
+                    Total a devolver: $@TotalDevolucion.ToString("N2")
+                </div>
+            }
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" @onclick="CerrarForm">Cancelar</button>
+            <button class="btn btn-primary" @onclick="Guardar" disabled="@(_procesando || _facturaSeleccionada == null)">
+                @(_procesando ? "Guardando..." : "Registrar Devolución")
+            </button>
+        </div>
+    </div>
+}
+
+<!-- Modal confirmar anular -->
+@if (_devAnular != null)
+{
+    <div class="modal-backdrop" @onclick="() => _devAnular = null"></div>
+    <div class="modal" style="max-width:420px">
+        <div class="modal-header"><strong>Anular Devolución</strong></div>
+        <div class="modal-body">
+            <p>¿Confirma anular la devolución <strong>@_devAnular.NumeroDevolucion</strong>?</p>
+            <p style="color:var(--warning);font-size:13px">El stock que ingresó por esta devolución será revertido en el kardex.</p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" @onclick="() => _devAnular = null">Cancelar</button>
+            <button class="btn btn-danger" @onclick="Anular" disabled="@_procesando">
+                @(_procesando ? "Anulando..." : "Confirmar Anulación")
+            </button>
+        </div>
+    </div>
+}
+
+<style>
+.search-popup { position:absolute;z-index:999;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);max-height:220px;overflow-y:auto;width:100%; }
+.search-popup-item { padding:8px 12px;cursor:pointer;display:flex;flex-direction:column;gap:2px; }
+.search-popup-item:hover { background:var(--surface-alt); }
+.search-popup-code { font-weight:700;font-size:13px; }
+.search-popup-meta { font-size:11px;color:var(--text-muted); }
+</style>
+
+@code {
+    private List<DevolucionVenta>  _devoluciones     = new();
+    private List<Factura>          _facturasSugeridas = new();
+    private List<DetalleFactura>   _detalleFactura   = new();
+    private List<Bodega>           _bodegas          = new();
+
+    private DateTime _desde        = DateTime.Today.AddMonths(-1);
+    private DateTime _hasta        = DateTime.Today;
+    private string   _estadoFiltro = string.Empty;
+    private bool     _cargando;
+    private bool     _procesando;
+    private string   _msg   = string.Empty;
+    private bool     _error;
+
+    // Formulario nueva devolución
+    private bool     _mostrarForm       = false;
+    private string   _busqFactura       = string.Empty;
+    private Factura? _facturaSeleccionada;
+    private int      _formBodegaId      = 0;
+    private string   _formMotivo        = string.Empty;
+    private Dictionary<int, decimal> _seleccion = new();
+    private Dictionary<int, decimal> _cantidades = new();
+
+    // Anular
+    private DevolucionVenta? _devAnular;
+
+    private decimal TotalDevolucion =>
+        _seleccion.Sum(kv => _cantidades.TryGetValue(kv.Key, out var c)
+            ? c * (_detalleFactura.FirstOrDefault(d => d.ProductoId == kv.Key)?.PrecioUnitario ?? 0)
+            : 0);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    private async Task Cargar()
+    {
+        _cargando = true; _msg = string.Empty; StateHasChanged();
+        var r = await DevSvc.GetAllAsync(_desde, _hasta, estado: _estadoFiltro.Length > 0 ? _estadoFiltro : null);
+        _cargando = false;
+        if (r.IsSuccess) _devoluciones = r.Data!;
+        else { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private void NuevaDevolucion()
+    {
+        _mostrarForm = true; _busqFactura = string.Empty;
+        _facturaSeleccionada = null; _detalleFactura = new();
+        _formBodegaId = 0; _formMotivo = string.Empty;
+        _seleccion = new(); _cantidades = new();
+        _facturasSugeridas = new();
+    }
+
+    private void CerrarForm() { _mostrarForm = false; }
+
+    private async Task BuscarFacturas(ChangeEventArgs e)
+    {
+        _busqFactura = e.Value?.ToString() ?? string.Empty;
+        if (_busqFactura.Length < 2) { _facturasSugeridas = new(); return; }
+        var r = await FacturaSvc.GetAllAsync(null, null, null, null, estado: "EMITIDA");
+        if (r.IsSuccess)
+            _facturasSugeridas = r.Data!
+                .Where(f => f.NumeroFactura.Contains(_busqFactura, StringComparison.OrdinalIgnoreCase)
+                         || f.ClienteNombre.Contains(_busqFactura, StringComparison.OrdinalIgnoreCase))
+                .Take(8).ToList();
+    }
+
+    private async Task SeleccionarFactura(Factura f)
+    {
+        _facturaSeleccionada = f;
+        _busqFactura         = f.NumeroFactura;
+        _facturasSugeridas   = new();
+        _formBodegaId        = f.BodegaId;
+        _seleccion = new(); _cantidades = new();
+
+        var det = await FacturaSvc.GetDetalleAsync(f.Id);
+        if (det.IsSuccess) _detalleFactura = det.Data!;
+    }
+
+    private void ToggleProducto(DetalleFactura item, bool checked_)
+    {
+        if (checked_) { _seleccion[item.ProductoId] = item.Cantidad; _cantidades[item.ProductoId] = item.Cantidad; }
+        else { _seleccion.Remove(item.ProductoId); _cantidades.Remove(item.ProductoId); }
+    }
+
+    private void SetCantidad(int productoId, object? val)
+    {
+        if (decimal.TryParse(val?.ToString(), out var c) && c > 0)
+            _cantidades[productoId] = c;
+    }
+
+    private async Task Guardar()
+    {
+        _msg = string.Empty; _error = false;
+        if (_facturaSeleccionada == null) return;
+        if (_formBodegaId <= 0) { _msg = "Seleccione una bodega."; _error = true; return; }
+        if (string.IsNullOrWhiteSpace(_formMotivo)) { _msg = "Ingrese el motivo."; _error = true; return; }
+        if (!_seleccion.Any()) { _msg = "Seleccione al menos un producto."; _error = true; return; }
+
+        _procesando = true;
+        var devolucion = new DevolucionVenta
+        {
+            FacturaId  = _facturaSeleccionada.Id,
+            ClienteId  = _facturaSeleccionada.ClienteId,
+            BodegaId   = _formBodegaId,
+            Motivo     = _formMotivo,
+            UsuarioId  = Session.UsuarioId,
+            Detalle    = _seleccion.Select(kv => new DetalleDevolucionVenta
+            {
+                ProductoId     = kv.Key,
+                Cantidad       = _cantidades.TryGetValue(kv.Key, out var c) ? c : kv.Value,
+                PrecioUnitario = _detalleFactura.FirstOrDefault(d => d.ProductoId == kv.Key)?.PrecioUnitario ?? 0,
+            }).ToList()
+        };
+
+        var r = await DevSvc.InsertAsync(devolucion);
+        _procesando = false;
+
+        if (r.IsSuccess)
+        {
+            _msg = $"Devolución {r.Data.Numero} registrada. Stock actualizado en kardex.";
+            CerrarForm();
+            await Cargar();
+        }
+        else { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private void ConfirmarAnular(DevolucionVenta d) => _devAnular = d;
+
+    private async Task Anular()
+    {
+        if (_devAnular == null) return;
+        _procesando = true;
+        var r = await DevSvc.AnularAsync(_devAnular.Id, Session.UsuarioId);
+        _procesando = false;
+        _devAnular = null;
+
+        if (r.IsSuccess) { _msg = "Devolución anulada. Kardex revertido."; await Cargar(); }
+        else { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private async Task ExportarExcel()
+    {
+        await ExcelSvc.ExportarAsync($"devoluciones_venta_{DateTime.Today:yyyyMMdd}.xlsx",
+            "Devoluciones de Venta", _devoluciones,
+            new ExcelColumna<DevolucionVenta>[]
+            {
+                new("N° Devolución", d => d.NumeroDevolucion),
+                new("Factura",       d => d.FacturaNumero),
+                new("Cliente",       d => d.ClienteNombre),
+                new("Bodega",        d => d.BodegaNombre),
+                new("Fecha",         d => d.FechaDevolucion, "dd/MM/yyyy"),
+                new("Motivo",        d => d.Motivo),
+                new("Total",         d => d.Total, "#,##0.00"),
+                new("Estado",        d => d.Estado),
+            });
+    }
+}

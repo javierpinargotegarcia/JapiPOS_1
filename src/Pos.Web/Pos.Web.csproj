@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Pos.Web</RootNamespace>
+    <AssemblyName>PosWeb</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.102.3" />
+    <PackageReference Include="Serilog.AspNetCore" Version="8.0.3" />
+    <PackageReference Include="Serilog.Sinks.File" Version="5.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Modules\Seguridad\Seguridad.Application\Seguridad.Application.csproj" />
+    <ProjectReference Include="..\Modules\Inventario\Inventario.Application\Inventario.Application.csproj" />
+    <ProjectReference Include="..\Modules\Clientes\Clientes.Application\Clientes.Application.csproj" />
+    <ProjectReference Include="..\Modules\Compras\Compras.Application\Compras.Application.csproj" />
+    <ProjectReference Include="..\Modules\Ventas\Ventas.Application\Ventas.Application.csproj" />
+    <ProjectReference Include="..\Modules\Contabilidad\Contabilidad.Application\Contabilidad.Application.csproj" />
+    <ProjectReference Include="..\Modules\Seguridad\Seguridad.Infrastructure\Seguridad.Infrastructure.csproj" />
+    <ProjectReference Include="..\Modules\Inventario\Inventario.Infrastructure\Inventario.Infrastructure.csproj" />
+    <ProjectReference Include="..\Modules\Clientes\Clientes.Infrastructure\Clientes.Infrastructure.csproj" />
+    <ProjectReference Include="..\Modules\Compras\Compras.Infrastructure\Compras.Infrastructure.csproj" />
+    <ProjectReference Include="..\Modules\Ventas\Ventas.Infrastructure\Ventas.Infrastructure.csproj" />
+    <ProjectReference Include="..\Modules\Contabilidad\Contabilidad.Infrastructure\Contabilidad.Infrastructure.csproj" />
+    <ProjectReference Include="..\Shared\Shared.Infrastructure\Shared.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,782 @@
+@page "/inventario/kardex"
+@using ClosedXML.Excel
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@inject KardexService KardexService
+@inject ProductoService ProductoService
+@inject BodegaService BodegaService
+@inject SucursalService SucursalSvc
+@inject SessionContext Session
+@inject IJSRuntime JS
+
+<PageTitle>Kardex — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Kardex — Movimientos de Inventario</div>
+        <div class="page-subtitle">
+            @if (productoFiltroId > 0)
+            {
+                var prod = productos.FirstOrDefault(p => p.Id == productoFiltroId);
+                <span>@prod?.Nombre — @movimientos.Count movimientos</span>
+            }
+            else { <span>Selecciona un producto para ver su historial</span> }
+        </div>
+    </div>
+    <div style="display:flex;gap:8px">
+        <button class="btn btn-success" @onclick="AbrirEntrada">📥 Entrada</button>
+        <button class="btn btn-danger"  @onclick="AbrirSalida">📤 Salida</button>
+    </div>
+</div>
+
+<!-- FILTROS -->
+<div class="filters-bar">
+    <span class="filter-label">Sucursal:</span>
+    <select class="form-control" style="width:160px" value="@sucursalFiltroId" @onchange="OnSucursalFiltroChanged">
+        <option value="0">— Todas —</option>
+        @foreach (var s in sucursales)
+        {
+            <option value="@s.Id">@s.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Bodega:</span>
+    <select class="form-control" style="width:150px" @bind="bodegaFiltroId">
+        <option value="0">— Todas —</option>
+        @foreach (var b in bodegasFiltradas)
+        {
+            <option value="@b.Id">@b.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Producto:</span>
+    <select class="form-control" style="width:200px" @bind="productoFiltroId">
+        <option value="0">— Todos —</option>
+        @foreach (var p in productos)
+        {
+            <option value="@p.Id">@p.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="fechaDesde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="fechaHasta" @bind:format="yyyy-MM-dd" />
+
+    <button class="btn btn-secondary btn-sm" @onclick="FiltrarAsync">🔍 Filtrar</button>
+</div>
+
+<!-- TABLA KARDEX -->
+<div class="card" style="padding:0;overflow:hidden;margin-top:8px">
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Movimiento</th>
+                    <th>N° Documento</th>
+                    <th>Descripción</th>
+                    <th>Bodega</th>
+                    <th style="text-align:right;color:var(--primary)">Ingreso</th>
+                    <th style="text-align:right;color:var(--danger)">Egreso</th>
+                    <th style="text-align:right">Saldo</th>
+                    <th>Usuario</th>
+                    <th>Hora</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (movimientos.Any())
+                {
+                    <tr class="kardex-saldo-row">
+                        <td>@movimientos.First().FechaCreacion.ToString("dd/MM/yyyy")</td>
+                        <td colspan="6" style="font-style:italic">Saldo Anterior</td>
+                        <td style="text-align:right;font-weight:700">@movimientos.First().StockAnterior.ToString("N2")</td>
+                        <td colspan="2"></td>
+                    </tr>
+
+                    @foreach (var m in movimientos)
+                    {
+                        var esEnt = m.TipoMovimiento == "ENT";
+                        <tr class="@TipoClase(m.TipoMovimiento)" style="cursor:pointer" @ondblclick="() => AbrirDetalleMovimiento(m)">
+                            <td>@m.FechaCreacion.ToString("dd/MM/yyyy")</td>
+                            <td>
+                                <span class="badge @BadgeClaseConcepto(m.Concepto)" style="font-size:11px;white-space:nowrap">
+                                    @ConceptoLabel(m.Concepto)
+                                </span>
+                            </td>
+                            <td style="font-size:12px;font-weight:600;color:var(--primary)">
+                                @(m.DocumentoReferencia ?? "—")
+                            </td>
+                            <td class="text-muted" style="font-size:12px">@m.Observacion</td>
+                            <td class="text-muted">@m.BodegaNombre</td>
+                            <td style="text-align:right;color:var(--primary);font-weight:600">
+                                @(esEnt ? m.Cantidad.ToString("N2") : "")
+                            </td>
+                            <td style="text-align:right;color:var(--danger);font-weight:600">
+                                @(!esEnt ? m.Cantidad.ToString("N2") : "")
+                            </td>
+                            <td style="text-align:right;font-weight:700">@m.StockPosterior.ToString("N2")</td>
+                            <td class="text-muted" style="font-size:12px">@m.UsuarioNombre</td>
+                            <td class="text-muted" style="font-size:12px">@m.FechaCreacion.ToString("HH:mm:ss")</td>
+                        </tr>
+                    }
+
+                    <tr class="kardex-saldo-final-row">
+                        <td>@DateTime.Today.ToString("dd/MM/yyyy")</td>
+                        <td colspan="6" style="font-style:italic">Saldo Final</td>
+                        <td style="text-align:right;font-weight:700;font-size:15px">
+                            @movimientos.Last().StockPosterior.ToString("N2")
+                        </td>
+                        <td colspan="2"></td>
+                    </tr>
+                }
+                else if (!cargando)
+                {
+                    <tr>
+                        <td colspan="10" style="text-align:center;padding:32px;color:var(--text-muted)">
+                            @(productoFiltroId > 0 ? "Sin movimientos para el período." : "Selecciona un producto y presiona Filtrar.")
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (cargando)
+    {
+        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+    }
+</div>
+
+<!-- ============================================================
+     MODAL MOVIMIENTO MASIVO
+     ============================================================ -->
+@if (masivoVisible)
+{
+    <div class="modal-overlay" @onclick="CerrarMasivo">
+        <div class="modal-box modal-lg" @onclick:stopPropagation>
+
+            <div class="modal-header">
+                <span class="modal-title">
+                    @if (masivoTipo == "ENT")
+                    { <span style="color:var(--primary)">📥 Entrada de Inventario</span> }
+                    else
+                    { <span style="color:var(--danger)">📤 Salida de Inventario</span> }
+                </span>
+                <button class="modal-close" @onclick="CerrarMasivo">✕</button>
+            </div>
+
+            <!-- Sucursal / Bodega / Observación -->
+            <div style="display:flex;gap:12px;margin-bottom:16px;align-items:flex-end;flex-wrap:wrap">
+                <div style="flex:1;min-width:160px">
+                    <label class="form-label">Sucursal</label>
+                    <select class="form-control" value="@masSucursalId" @onchange="OnMasSucursalChanged">
+                        <option value="0">— Todas —</option>
+                        @foreach (var s in sucursales)
+                        {
+                            <option value="@s.Id">@s.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div style="flex:1;min-width:150px">
+                    <label class="form-label">Bodega *</label>
+                    <select class="form-control" @bind="masBodegaId">
+                        <option value="0">— Seleccione —</option>
+                        @foreach (var b in bodegasModal)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div style="flex:2;min-width:200px">
+                    <label class="form-label">Observación <span style="color:var(--danger)">*</span></label>
+                    <input class="form-control @(string.IsNullOrWhiteSpace(masObservacion) && errorMsg.Contains("observación") ? "input-error" : "")"
+                           @bind="masObservacion"
+                           placeholder="Ej: Compra proveedor X, Ajuste de inventario..." />
+                </div>
+            </div>
+
+            <!-- TABS: Manual / Excel -->
+            <div style="display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--border);padding-bottom:12px">
+                <button class="btn @(modoExcel ? "btn-secondary" : "btn-primary") btn-sm"
+                        @onclick="() => modoExcel = false">
+                    ✏ Ingreso manual
+                </button>
+                <button class="btn @(modoExcel ? "btn-primary" : "btn-secondary") btn-sm"
+                        @onclick="() => modoExcel = true">
+                    📊 Cargar desde Excel
+                </button>
+                @if (modoExcel)
+                {
+                    <button class="btn btn-secondary btn-sm" style="margin-left:8px" @onclick="DescargarPlantilla">
+                        ⬇ Descargar plantilla
+                    </button>
+                }
+            </div>
+
+            @if (modoExcel)
+            {
+                <!-- MODO EXCEL -->
+                <div style="border:2px dashed var(--border);border-radius:8px;padding:24px;text-align:center;margin-bottom:16px">
+                    <div style="color:var(--text-muted);margin-bottom:12px;font-size:13px">
+                        Sube un Excel con columnas: <strong>Codigo</strong> · <strong>Cantidad</strong>
+                        @if (masivoTipo == "ENT") { <span> · <strong>Costo</strong></span> }
+                    </div>
+                    <InputFile OnChange="CargarExcel" accept=".xlsx,.xls"
+                               style="display:none" id="fileExcel" />
+                    <label for="fileExcel" class="btn btn-secondary" style="cursor:pointer">
+                        📂 Seleccionar archivo Excel
+                    </label>
+                    @if (!string.IsNullOrEmpty(excelMsg))
+                    {
+                        <div style="margin-top:10px;font-size:12px;color:var(--primary)">@excelMsg</div>
+                    }
+                </div>
+            }
+
+            @if (lineas.Any())
+            {
+                <!-- TABLA DE LÍNEAS (manual o cargadas desde Excel) -->
+                <div style="overflow-x:auto;margin-bottom:12px;max-height:320px;overflow-y:auto">
+                    <table style="width:100%;border-collapse:collapse">
+                        <thead style="position:sticky;top:0;background:var(--surface)">
+                            <tr style="border-bottom:1px solid var(--border)">
+                                <th style="padding:8px;text-align:left;font-size:12px">#</th>
+                                <th style="padding:8px;text-align:left;font-size:12px">Producto</th>
+                                <th style="padding:8px;text-align:right;font-size:12px;width:110px">Cantidad</th>
+                                @if (masivoTipo == "ENT")
+                                {
+                                    <th style="padding:8px;text-align:right;font-size:12px;width:120px">
+                                        Costo Unit.
+                                        <span style="font-weight:400;color:var(--text-muted);font-size:10px">prom. pond.</span>
+                                    </th>
+                                }
+                                @if (!modoExcel)
+                                {
+                                    <th style="padding:8px;width:36px"></th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var (linea, idx) in lineas.Select((l, i) => (l, i)))
+                            {
+                                <tr style="border-bottom:1px solid var(--border);@(linea.Error ? "background:rgba(248,113,113,0.08)" : "")">
+                                    <td style="padding:6px;color:var(--text-muted);font-size:12px">@(idx+1)</td>
+                                    <td style="padding:6px">
+                                        @if (modoExcel && linea.ProductoId == 0)
+                                        {
+                                            <span style="color:var(--danger);font-size:12px">⚠ No encontrado: @linea.CodigoOriginal</span>
+                                        }
+                                        else
+                                        {
+                                            <select class="form-control" style="font-size:13px"
+                                                    value="@linea.ProductoId"
+                                                    @onchange="e => linea.ProductoId = int.Parse(e.Value!.ToString()!)">
+                                                <option value="0">— Producto —</option>
+                                                @foreach (var p in productos)
+                                                {
+                                                    <option value="@p.Id">@p.Codigo — @p.Nombre</option>
+                                                }
+                                            </select>
+                                        }
+                                    </td>
+                                    <td style="padding:6px">
+                                        <input class="form-control" type="number" step="0.01" min="0.01"
+                                               style="text-align:right;font-size:13px"
+                                               @bind="linea.Cantidad" />
+                                    </td>
+                                    @if (masivoTipo == "ENT")
+                                    {
+                                        <td style="padding:6px">
+                                            <input class="form-control" type="number" step="0.01" min="0"
+                                                   style="text-align:right;font-size:13px"
+                                                   @bind="linea.Costo" />
+                                        </td>
+                                    }
+                                    @if (!modoExcel)
+                                    {
+                                        <td style="padding:6px;text-align:center">
+                                            <button class="btn btn-danger btn-sm" style="padding:2px 8px"
+                                                    @onclick="() => QuitarLinea(idx)"
+                                                    disabled="@(lineas.Count == 1)">✕</button>
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @if (lineas.Any(l => l.ProductoId == 0))
+                {
+                    <div style="color:var(--danger);font-size:12px;margin-bottom:8px">
+                        ⚠ @lineas.Count(l => l.ProductoId == 0) línea(s) sin producto válido — serán ignoradas.
+                    </div>
+                }
+            }
+
+            @if (!modoExcel)
+            {
+                <button class="btn btn-secondary btn-sm" @onclick="AgregarLinea" style="margin-bottom:16px">
+                    + Agregar producto
+                </button>
+            }
+
+            @if (!string.IsNullOrEmpty(errorMsg))
+            {
+                <div class="alert-danger" style="margin-bottom:12px">@errorMsg</div>
+            }
+
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+                <button class="btn btn-secondary" @onclick="CerrarMasivo">Cancelar</button>
+                <button class="btn @(masivoTipo == "ENT" ? "btn-primary" : "btn-danger")"
+                        @onclick="RegistrarMasivoAsync"
+                        disabled="@(cargando || !lineas.Any(l => l.ProductoId > 0 && l.Cantidad > 0))">
+                    @if (cargando) { <span>Registrando…</span> }
+                    else if (masivoTipo == "ENT") { <span>✔ Registrar Entrada (@lineas.Count(l => l.ProductoId > 0) productos)</span> }
+                    else { <span>✔ Registrar Salida (@lineas.Count(l => l.ProductoId > 0) productos)</span> }
+                </button>
+            </div>
+
+            @if (cargando)
+            {
+                <div class="loading-bar" style="margin-top:12px"><div class="loading-bar-inner"></div></div>
+            }
+        </div>
+    </div>
+}
+
+<!-- ============================================================
+     MODAL DETALLE MOVIMIENTO
+     ============================================================ -->
+@if (_movimientoDetalle != null)
+{
+    <div class="modal-overlay" @onclick="() => _movimientoDetalle = null">
+        <div class="modal-box" @onclick:stopPropagation>
+
+            <div class="modal-header">
+                <span class="modal-title">
+                    @if (_movimientoDetalle.TipoMovimiento == "ENT")
+                    { <span style="color:var(--primary)">📥 Detalle de Entrada</span> }
+                    else
+                    { <span style="color:var(--danger)">📤 Detalle de Salida</span> }
+                </span>
+                <button class="modal-close" @onclick="() => _movimientoDetalle = null">✕</button>
+            </div>
+
+            @{
+                var _dm = _movimientoDetalle;
+                var _dmEsEnt = _dm.TipoMovimiento == "ENT";
+            }
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:4px 0">
+                <div>
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Producto</div>
+                    <div style="font-weight:600">@(_dm.ProductoNombre ?? "—")</div>
+                </div>
+                <div>
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Tipo</div>
+                    <span class="badge @BadgeClase(_dm.TipoMovimiento)">@_dm.TipoMovimiento</span>
+                </div>
+                <div>
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Fecha / Hora</div>
+                    <div>@_dm.FechaCreacion.ToString("dd/MM/yyyy HH:mm:ss")</div>
+                </div>
+                <div>
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Bodega</div>
+                    <div>@_dm.BodegaNombre</div>
+                </div>
+                <div>
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">N° Documento</div>
+                    <div class="text-muted">@(string.IsNullOrEmpty(_dm.DocumentoReferencia) ? "—" : _dm.DocumentoReferencia)</div>
+                </div>
+                <div>
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Usuario</div>
+                    <div class="text-muted">@_dm.UsuarioNombre</div>
+                </div>
+                <div style="grid-column:1/-1">
+                    <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Observación / Detalle</div>
+                    <div>@(string.IsNullOrEmpty(_dm.Observacion) ? "—" : _dm.Observacion)</div>
+                </div>
+            </div>
+
+            <!-- Movimiento visual de stock -->
+            <div style="margin-top:16px;padding:14px;background:var(--bg);border-radius:8px;display:flex;align-items:center;gap:20px;justify-content:center">
+                <div style="text-align:center">
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">STOCK ANTERIOR</div>
+                    <div style="font-size:22px;font-weight:700">@_dm.StockAnterior.ToString("N2")</div>
+                </div>
+                <div style="font-size:26px;font-weight:700;color:@(_dmEsEnt ? "var(--primary)" : "var(--danger)")">
+                    @(_dmEsEnt ? "+" : "−")
+                </div>
+                <div style="text-align:center">
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">CANTIDAD</div>
+                    <div style="font-size:22px;font-weight:700;color:@(_dmEsEnt ? "var(--primary)" : "var(--danger)")">
+                        @_dm.Cantidad.ToString("N2")
+                    </div>
+                </div>
+                <div style="font-size:26px;color:var(--text-muted)">=</div>
+                <div style="text-align:center">
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">STOCK FINAL</div>
+                    <div style="font-size:22px;font-weight:700;color:var(--success)">@_dm.StockPosterior.ToString("N2")</div>
+                </div>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;margin-top:16px">
+                <button class="btn btn-secondary" @onclick="() => _movimientoDetalle = null">Cerrar</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // --- datos base ---
+    private List<MovimientoKardex> movimientos      = new();
+    private List<Producto>         productos        = new();
+    private List<Bodega>           bodegas          = new();
+    private List<Bodega>           bodegasFiltradas = new();
+    private List<Sucursal>         sucursales       = new();
+
+    // --- filtros ---
+    private DateTime fechaDesde      = new DateTime(2000, 1, 1);
+    private DateTime fechaHasta      = DateTime.Today;
+    private int      productoFiltroId;
+    private int      bodegaFiltroId;
+    private int      sucursalFiltroId;
+
+    // --- estado general ---
+    private bool   cargando;
+    private string errorMsg = "";
+
+    // --- modal detalle ---
+    private MovimientoKardex? _movimientoDetalle;
+
+    // --- modal masivo ---
+    private bool        masivoVisible;
+    private string      masivoTipo     = "ENT";
+    private int         masSucursalId;
+    private int         masBodegaId;
+    private List<Bodega> bodegasModal  = new();
+    private string      masObservacion = "";
+    private bool        modoExcel;
+    private string      excelMsg       = "";
+    private List<Linea> lineas         = new();
+
+    private class Linea
+    {
+        public int     ProductoId     { get; set; }
+        public decimal Cantidad       { get; set; } = 1;
+        public decimal Costo          { get; set; }
+        public bool    Error          { get; set; }
+        public string  CodigoOriginal { get; set; } = "";
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tProd = ProductoService.GetAllAsync();
+        var tBod  = BodegaService.GetAllAsync();
+        var tSuc  = SucursalSvc.GetAllAsync();
+        await Task.WhenAll(tProd, tBod, tSuc);
+
+        if (tProd.Result.IsSuccess) productos = tProd.Result.Data!;
+        if (tBod.Result.IsSuccess)
+        {
+            bodegas = tBod.Result.Data!;
+            bodegasFiltradas = bodegas;
+            bodegasModal = bodegas;
+            masBodegaId = bodegas.FirstOrDefault()?.Id ?? 0;
+        }
+        if (tSuc.Result.IsSuccess) sucursales = tSuc.Result.Data!.Where(x => x.Activo).ToList();
+    }
+
+    private void OnSucursalFiltroChanged(ChangeEventArgs e)
+    {
+        sucursalFiltroId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        bodegaFiltroId   = 0;
+        bodegasFiltradas = sucursalFiltroId == 0
+            ? bodegas
+            : bodegas.Where(b => b.SucursalId == sucursalFiltroId).ToList();
+    }
+
+    // --- filtrado ---
+    private async Task FiltrarAsync()
+    {
+        cargando = true;
+        List<MovimientoKardex> todos = new();
+
+        if (productoFiltroId > 0)
+        {
+            var r = await KardexService.GetByProductoAsync(productoFiltroId);
+            if (r.IsSuccess) todos = r.Data!;
+        }
+        else
+        {
+            var r = await KardexService.GetByFechasAsync(fechaDesde, fechaHasta);
+            if (r.IsSuccess) todos = r.Data!;
+        }
+
+        // Bodegas válidas según filtro de sucursal o bodega directa
+        var bodegasValidas = bodegaFiltroId > 0
+            ? new HashSet<int> { bodegaFiltroId }
+            : sucursalFiltroId > 0
+                ? bodegas.Where(b => b.SucursalId == sucursalFiltroId).Select(b => b.Id).ToHashSet()
+                : null;
+
+        movimientos = todos
+            .Where(m => m.FechaCreacion.Date >= fechaDesde.Date &&
+                        m.FechaCreacion.Date <= fechaHasta.Date &&
+                        (bodegasValidas == null || bodegasValidas.Contains(m.BodegaId)))
+            .ToList();
+
+        cargando = false;
+    }
+
+    // --- modal ---
+    private void AbrirEntrada() => AbrirMasivo("ENT");
+    private void AbrirSalida()  => AbrirMasivo("SAL");
+
+    private void AbrirMasivo(string tipo)
+    {
+        masivoTipo    = tipo; masivoVisible = true;
+        masSucursalId = 0;   bodegasModal  = bodegas;
+        errorMsg = ""; excelMsg = ""; modoExcel = false; masObservacion = "";
+        // Auto-seleccionar bodega principal de la primera sucursal activa
+        var principal = sucursales.FirstOrDefault(s => s.EsPrincipal) ?? sucursales.FirstOrDefault();
+        if (principal?.BodegaPrincipalId.HasValue == true)
+        {
+            masSucursalId = principal.Id;
+            masBodegaId   = principal.BodegaPrincipalId.Value;
+            bodegasModal  = bodegas.Where(b => b.SucursalId == masSucursalId).ToList();
+        }
+        else
+        {
+            masBodegaId = bodegas.FirstOrDefault()?.Id ?? 0;
+        }
+        lineas = new List<Linea> { new() { ProductoId = productos.FirstOrDefault()?.Id ?? 0 } };
+    }
+
+    private void OnMasSucursalChanged(ChangeEventArgs e)
+    {
+        masSucursalId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        bodegasModal  = masSucursalId == 0
+            ? bodegas
+            : bodegas.Where(b => b.SucursalId == masSucursalId).ToList();
+
+        // Auto-asignar bodega principal de la sucursal
+        var suc = sucursales.FirstOrDefault(s => s.Id == masSucursalId);
+        masBodegaId = suc?.BodegaPrincipalId ?? bodegasModal.FirstOrDefault()?.Id ?? 0;
+    }
+
+    private void AbrirDetalleMovimiento(MovimientoKardex m) => _movimientoDetalle = m;
+
+    private void CerrarMasivo() { masivoVisible = false; }
+    private void AgregarLinea() => lineas.Add(new Linea { ProductoId = productos.FirstOrDefault()?.Id ?? 0 });
+    private void QuitarLinea(int idx) { if (lineas.Count > 1) lineas.RemoveAt(idx); }
+
+    // --- carga de Excel ---
+    private async Task CargarExcel(InputFileChangeEventArgs e)
+    {
+        excelMsg = ""; errorMsg = "";
+        try
+        {
+            using var stream = new MemoryStream();
+            await e.File.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024).CopyToAsync(stream);
+            stream.Position = 0;
+
+            using var wb = new XLWorkbook(stream);
+            var ws = wb.Worksheet(1);
+
+            var nuevas = new List<Linea>();
+            foreach (var row in ws.RowsUsed().Skip(1))
+            {
+                var codigo   = row.Cell(1).GetString().Trim();
+                var cantidad = LeerDecimal(row.Cell(2));
+                var costo    = masivoTipo == "ENT" ? LeerDecimal(row.Cell(3)) : 0m;
+
+                if (string.IsNullOrEmpty(codigo) || cantidad <= 0) continue;
+
+                var prod = productos.FirstOrDefault(p =>
+                    p.Codigo.Equals(codigo, StringComparison.OrdinalIgnoreCase) ||
+                    p.Nombre.Contains(codigo, StringComparison.OrdinalIgnoreCase));
+
+                nuevas.Add(new Linea
+                {
+                    ProductoId     = prod?.Id ?? 0,
+                    Cantidad       = cantidad,
+                    Costo          = costo,
+                    Error          = prod == null,
+                    CodigoOriginal = codigo
+                });
+            }
+
+            lineas = nuevas;
+            var ok  = lineas.Count(l => l.ProductoId > 0);
+            var err = lineas.Count(l => l.ProductoId == 0);
+            excelMsg = $"✔ {ok} productos cargados" + (err > 0 ? $" · ⚠ {err} no encontrados" : "");
+        }
+        catch (Exception ex)
+        {
+            errorMsg = $"Error al leer el archivo: {ex.Message}";
+        }
+    }
+
+    // --- descargar plantilla ---
+    private async Task DescargarPlantilla()
+    {
+        using var wb = new XLWorkbook();
+        var ws = wb.Worksheets.Add("Plantilla");
+
+        // ── Encabezados ──
+        ws.Cell(1, 1).Value = "Codigo";
+        ws.Cell(1, 2).Value = "Cantidad";
+        if (masivoTipo == "ENT")
+            ws.Cell(1, 3).Value = "Costo";
+
+        // Estilo de encabezado
+        var headerRange = masivoTipo == "ENT"
+            ? ws.Range("A1:C1")
+            : ws.Range("A1:B1");
+        headerRange.Style.Font.Bold = true;
+        headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1e40af");
+        headerRange.Style.Font.FontColor = XLColor.White;
+        headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        // ── Filas de ejemplo con productos reales ──
+        var ejemplos = productos.Take(5).ToList();
+        for (int i = 0; i < ejemplos.Count; i++)
+        {
+            var p = ejemplos[i];
+            int fila = i + 2;
+            ws.Cell(fila, 1).Value = p.Codigo;
+            ws.Cell(fila, 2).Value = 1;
+            if (masivoTipo == "ENT")
+                ws.Cell(fila, 3).Value = (double)p.CostoPromedio;
+        }
+
+        // Si no hay productos, poner filas de ejemplo genéricas
+        if (!ejemplos.Any())
+        {
+            ws.Cell(2, 1).Value = "PROD-001";
+            ws.Cell(2, 2).Value = 10;
+            if (masivoTipo == "ENT") ws.Cell(2, 3).Value = 5.50;
+
+            ws.Cell(3, 1).Value = "PROD-002";
+            ws.Cell(3, 2).Value = 5;
+            if (masivoTipo == "ENT") ws.Cell(3, 3).Value = 12.00;
+        }
+
+        // ── Nota instructiva ──
+        int notaFila = ejemplos.Count + 3;
+        ws.Cell(notaFila, 1).Value = "NOTA: La columna Codigo debe coincidir exactamente con el código del producto en el sistema.";
+        ws.Cell(notaFila, 1).Style.Font.Italic = true;
+        ws.Cell(notaFila, 1).Style.Font.FontColor = XLColor.Gray;
+
+        // Ancho de columnas
+        ws.Column(1).Width = 18;
+        ws.Column(2).Width = 14;
+        if (masivoTipo == "ENT") ws.Column(3).Width = 14;
+
+        // ── Guardar en memoria y descargar ──
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        var base64 = Convert.ToBase64String(ms.ToArray());
+        var nombre = masivoTipo == "ENT" ? "Plantilla_Entrada.xlsx" : "Plantilla_Salida.xlsx";
+
+        await JS.InvokeVoidAsync("descargarArchivo", nombre, base64,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+
+    // --- registrar ---
+    private async Task RegistrarMasivoAsync()
+    {
+        errorMsg = "";
+
+        if (string.IsNullOrWhiteSpace(masObservacion))
+        {
+            errorMsg = "La observación es obligatoria.";
+            return;
+        }
+
+        var validas = lineas.Where(l => l.ProductoId > 0 && l.Cantidad > 0).ToList();
+        if (!validas.Any()) { errorMsg = "Sin productos válidos para registrar."; return; }
+
+        var sinCantidad = lineas.Where(l => l.ProductoId > 0 && l.Cantidad <= 0).ToList();
+        if (sinCantidad.Any())
+        {
+            errorMsg = $"{sinCantidad.Count} producto(s) tienen cantidad 0 o negativa. Corrija antes de continuar.";
+            return;
+        }
+
+        cargando = true;
+        foreach (var linea in validas)
+        {
+            var r = await KardexService.RegistrarAjusteAsync(
+                linea.ProductoId, masBodegaId, masivoTipo,
+                linea.Cantidad, linea.Costo, masObservacion, Session.UsuarioId);
+
+            if (!r.IsSuccess)
+            {
+                var nombre = productos.FirstOrDefault(p => p.Id == linea.ProductoId)?.Nombre;
+                errorMsg = $"Error en '{nombre}': {r.ErrorMessage}";
+                cargando = false;
+                return;
+            }
+        }
+        cargando = false;
+        masivoVisible = false;
+        if (productoFiltroId > 0) await FiltrarAsync();
+    }
+
+    private static decimal LeerDecimal(ClosedXML.Excel.IXLCell cell)
+    {
+        try
+        {
+            if (cell.IsEmpty()) return 0m;
+            var val = cell.Value;
+            if (val.IsNumber) return (decimal)val.GetNumber();
+            if (decimal.TryParse(cell.GetString().Replace(",", "."),
+                System.Globalization.NumberStyles.Any,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+        }
+        catch { }
+        return 0m;
+    }
+
+    private static string TipoClase(string tipo) => tipo switch
+    {
+        "ENT" => "row-ent",
+        "SAL" => "row-sal",
+        _     => ""
+    };
+
+    private static string BadgeClase(string tipo) => tipo switch
+    {
+        "ENT" => "badge-success",
+        "SAL" => "badge-danger",
+        _     => "badge-warning"
+    };
+
+    private static string ConceptoLabel(string concepto) => concepto switch
+    {
+        "COMPRA"     => "Compra / OC",
+        "AJUSTE_ENT" => "Ingreso",
+        "AJUSTE_SAL" => "Egreso",
+        "VENTA"      => "Venta",
+        "DEVOLUCION" => "Devolución",
+        "TRANSF_ENT" => "Transf. Entrada",
+        "TRANSF_SAL" => "Transf. Salida",
+        _            => concepto
+    };
+
+    private static string BadgeClaseConcepto(string concepto) => concepto switch
+    {
+        "COMPRA"     => "badge-success",
+        "AJUSTE_ENT" => "badge-success",
+        "AJUSTE_SAL" => "badge-danger",
+        "VENTA"      => "badge-danger",
+        "DEVOLUCION" => "badge-success",
+        "TRANSF_ENT" => "badge-success",
+        "TRANSF_SAL" => "badge-warning",
+        _            => ""
+    };
+}

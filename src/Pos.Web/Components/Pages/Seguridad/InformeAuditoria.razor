@@ -1,0 +1,316 @@
+@page "/seguridad/auditoria"
+@inject AuditoriaService AuditoriaSvc
+@inject SessionContext Session
+
+<PageTitle>Auditoría de Acciones</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Auditoría del Sistema</div>
+        <div class="page-subtitle">Historial de acciones realizadas por cada usuario</div>
+    </div>
+</div>
+
+<!-- ── FILTROS ─────────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:18px">
+    <div class="card-body">
+        <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
+
+            <div class="form-group" style="margin:0;min-width:160px">
+                <label>Desde</label>
+                <input class="form-control" type="date" @bind="_desde" />
+            </div>
+
+            <div class="form-group" style="margin:0;min-width:160px">
+                <label>Hasta</label>
+                <input class="form-control" type="date" @bind="_hasta" />
+            </div>
+
+            <div class="form-group" style="margin:0;min-width:180px">
+                <label>Módulo</label>
+                <select class="form-control" @bind="_filtroModulo">
+                    <option value="">Todos</option>
+                    <option value="SEGURIDAD">Seguridad</option>
+                    <option value="VENTAS">Ventas</option>
+                    <option value="COMPRAS">Compras</option>
+                    <option value="INVENTARIO">Inventario</option>
+                    <option value="CAJA">Caja</option>
+                    <option value="CONTABILIDAD">Contabilidad</option>
+                    <option value="CONFIG">Configuración</option>
+                </select>
+            </div>
+
+            <div class="form-group" style="margin:0;min-width:180px">
+                <label>Tipo de Acción</label>
+                <select class="form-control" @bind="_filtroTipo">
+                    <option value="">Todos</option>
+                    <option value="LOGIN">Login</option>
+                    <option value="LOGOUT">Logout</option>
+                    <option value="CREAR">Crear</option>
+                    <option value="MODIFICAR">Modificar</option>
+                    <option value="ELIMINAR">Eliminar</option>
+                    <option value="ANULAR">Anular</option>
+                    <option value="EMITIR">Emitir</option>
+                    <option value="APROBAR">Aprobar</option>
+                    <option value="ABRIR_CAJA">Abrir Caja</option>
+                    <option value="CERRAR_CAJA">Cerrar Caja</option>
+                </select>
+            </div>
+
+            <button class="btn btn-primary" @onclick="BuscarAsync">Buscar</button>
+            <button class="btn btn-secondary" @onclick="LimpiarFiltros">Limpiar</button>
+
+        </div>
+    </div>
+</div>
+
+<!-- ── RESUMEN POR USUARIO ────────────────────────────────────── -->
+@if (_resumen.Any())
+{
+    <div class="card" style="margin-bottom:18px">
+        <div class="card-header">
+            <strong>Resumen de Actividad por Usuario</strong>
+            <small class="text-muted ms-2">@_desde.ToString("dd/MM/yyyy") — @_hasta.ToString("dd/MM/yyyy")</small>
+        </div>
+        <div class="card-body" style="padding:0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Usuario</th>
+                        <th style="text-align:center">Total</th>
+                        <th style="text-align:center">Logins</th>
+                        <th style="text-align:center">Ventas</th>
+                        <th style="text-align:center">Compras</th>
+                        <th style="text-align:center">Inventario</th>
+                        <th style="text-align:center">Anulaciones</th>
+                        <th>Última actividad</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in _resumen)
+                    {
+                        <tr>
+                            <td><strong>@r.NombreUsuario</strong></td>
+                            <td style="text-align:center">
+                                <span class="badge" style="background:var(--primary);color:#fff;padding:2px 8px;border-radius:4px">@r.TotalAcciones</span>
+                            </td>
+                            <td style="text-align:center">@r.Logins</td>
+                            <td style="text-align:center">@r.AccionesVentas</td>
+                            <td style="text-align:center">@r.AccionesCompras</td>
+                            <td style="text-align:center">@r.AccionesInventario</td>
+                            <td style="text-align:center">
+                                @if (r.Anulaciones > 0)
+                                {
+                                    <span style="color:var(--danger);font-weight:600">@r.Anulaciones</span>
+                                }
+                                else
+                                {
+                                    <span>0</span>
+                                }
+                            </td>
+                            <td>@r.UltimaActividad.ToString("dd/MM/yyyy HH:mm")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+<!-- ── DETALLE ────────────────────────────────────────────────── -->
+<div class="card">
+    <div class="card-header">
+        <strong>Detalle de Acciones</strong>
+        @if (_total > 0)
+        {
+            <small class="text-muted ms-2">@_total registros — página @_pagina de @TotalPaginas</small>
+        }
+    </div>
+    <div class="card-body" style="padding:0">
+
+        @if (_cargando)
+        {
+            <div style="padding:20px;text-align:center;color:var(--text-muted)">Cargando…</div>
+        }
+        else if (!_items.Any())
+        {
+            <div style="padding:20px;text-align:center;color:var(--text-muted)">
+                No hay registros para los filtros seleccionados.
+            </div>
+        }
+        else
+        {
+            <table class="table table-striped" style="font-size:.87rem">
+                <thead>
+                    <tr>
+                        <th>Fecha / Hora</th>
+                        <th>Usuario</th>
+                        <th>Módulo</th>
+                        <th>Acción</th>
+                        <th>Descripción</th>
+                        <th>Doc #</th>
+                        <th>IP</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _items)
+                    {
+                        <tr>
+                            <td style="white-space:nowrap">@a.FechaHora.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                            <td>@a.NombreUsuario</td>
+                            <td>
+                                <span class="badge" style="@BadgeEstilo(a.Modulo)">@a.Modulo</span>
+                            </td>
+                            <td>
+                                <span style="font-weight:600;color:@ColorAccion(a.TipoAccion)">@a.TipoAccion</span>
+                            </td>
+                            <td>@a.Descripcion</td>
+                            <td>@(a.DocumentoId.HasValue ? a.DocumentoId.ToString() : "—")</td>
+                            <td style="color:var(--text-muted);font-size:.8rem">@(a.IP ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <!-- Paginación -->
+            @if (TotalPaginas > 1)
+            {
+                <div style="display:flex;justify-content:center;gap:8px;padding:16px">
+                    <button class="btn btn-secondary btn-sm"
+                            disabled="@(_pagina == 1)"
+                            @onclick="() => IrAPagina(1)">«</button>
+                    <button class="btn btn-secondary btn-sm"
+                            disabled="@(_pagina == 1)"
+                            @onclick="() => IrAPagina(_pagina - 1)">‹</button>
+
+                    <span style="padding:4px 12px;background:var(--primary);color:#fff;border-radius:4px;font-size:.9rem">
+                        @_pagina / @TotalPaginas
+                    </span>
+
+                    <button class="btn btn-secondary btn-sm"
+                            disabled="@(_pagina >= TotalPaginas)"
+                            @onclick="() => IrAPagina(_pagina + 1)">›</button>
+                    <button class="btn btn-secondary btn-sm"
+                            disabled="@(_pagina >= TotalPaginas)"
+                            @onclick="() => IrAPagina(TotalPaginas)">»</button>
+                </div>
+            }
+        }
+
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger" style="margin-top:12px">@_error</div>
+}
+
+@code {
+    // ── Estado ────────────────────────────────────────────────────────────
+    private DateTime _desde      = DateTime.Today.AddDays(-7);
+    private DateTime _hasta      = DateTime.Today;
+    private string   _filtroModulo = "";
+    private string   _filtroTipo   = "";
+
+    private int  _pagina   = 1;
+    private int  _pageSize = 100;
+    private int  _total    = 0;
+
+    private bool   _cargando = false;
+    private string _error    = string.Empty;
+
+    private List<AuditoriaAccion>         _items   = new();
+    private List<ResumenActividadUsuario> _resumen = new();
+
+    private int TotalPaginas => _total == 0 ? 1 : (int)Math.Ceiling(_total / (double)_pageSize);
+
+    // ── Ciclo de vida ──────────────────────────────────────────────────────
+    protected override async Task OnInitializedAsync()
+    {
+        await BuscarAsync();
+    }
+
+    // ── Acciones ───────────────────────────────────────────────────────────
+    private async Task BuscarAsync()
+    {
+        _pagina  = 1;
+        _cargando = true;
+        _error    = string.Empty;
+        StateHasChanged();
+
+        await CargarResumenAsync();
+        await CargarDetalleAsync();
+
+        _cargando = false;
+    }
+
+    private async Task IrAPagina(int pagina)
+    {
+        _pagina   = pagina;
+        _cargando = true;
+        StateHasChanged();
+        await CargarDetalleAsync();
+        _cargando = false;
+    }
+
+    private void LimpiarFiltros()
+    {
+        _desde         = DateTime.Today.AddDays(-7);
+        _hasta         = DateTime.Today;
+        _filtroModulo  = "";
+        _filtroTipo    = "";
+    }
+
+    private async Task CargarResumenAsync()
+    {
+        var result = await AuditoriaSvc.GetResumenUsuarioAsync(_desde, _hasta);
+        if (result.IsSuccess)
+            _resumen = result.Data ?? new();
+        else
+            _error = result.ErrorMessage ?? "Error al cargar resumen.";
+    }
+
+    private async Task CargarDetalleAsync()
+    {
+        var result = await AuditoriaSvc.GetInformeAsync(
+            _desde, _hasta,
+            usuarioId:  null,
+            modulo:     string.IsNullOrEmpty(_filtroModulo) ? null : _filtroModulo,
+            tipoAccion: string.IsNullOrEmpty(_filtroTipo)   ? null : _filtroTipo,
+            pageSize:   _pageSize,
+            pageNumber: _pagina);
+
+        if (result.IsSuccess)
+        {
+            _total = result.Data.Total;
+            _items = result.Data.Items;
+        }
+        else
+        {
+            _error = result.ErrorMessage ?? "Error al cargar registros.";
+        }
+    }
+
+    // ── Helpers de estilo ─────────────────────────────────────────────────
+    private static string BadgeEstilo(string modulo) => modulo switch
+    {
+        "VENTAS"      => "background:#dbeafe;color:#1d4ed8;padding:2px 6px;border-radius:4px",
+        "COMPRAS"     => "background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:4px",
+        "INVENTARIO"  => "background:#fef9c3;color:#854d0e;padding:2px 6px;border-radius:4px",
+        "CAJA"        => "background:#f0fdf4;color:#166534;padding:2px 6px;border-radius:4px",
+        "CONTABILIDAD"=> "background:#fce7f3;color:#9d174d;padding:2px 6px;border-radius:4px",
+        "SEGURIDAD"   => "background:#f3f4f6;color:#374151;padding:2px 6px;border-radius:4px",
+        _             => "background:#f3f4f6;color:#374151;padding:2px 6px;border-radius:4px",
+    };
+
+    private static string ColorAccion(string tipo) => tipo switch
+    {
+        "ANULAR"   => "var(--danger)",
+        "ELIMINAR" => "var(--danger)",
+        "LOGIN"    => "var(--success)",
+        "LOGOUT"   => "var(--text-muted)",
+        "CREAR"    => "var(--primary)",
+        "EMITIR"   => "var(--primary)",
+        _          => "inherit",
+    };
+}

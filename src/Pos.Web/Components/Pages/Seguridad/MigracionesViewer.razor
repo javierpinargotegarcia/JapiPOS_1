@@ -1,0 +1,183 @@
+@page "/seguridad/migraciones"
+@inject IConfiguration Configuration
+@inject SessionContext Session
+
+<PageTitle>Versiones de Base de Datos</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Versiones de Base de Datos</div>
+        <div class="page-subtitle">Estado de migraciones aplicadas en el esquema</div>
+    </div>
+    <button class="btn btn-primary" @onclick="CargarAsync">Actualizar</button>
+</div>
+
+@if (_cargando)
+{
+    <div class="card"><div class="card-body" style="text-align:center;padding:40px;color:#6B8AAB">
+        Consultando base de datos...</div></div>
+}
+else if (_error != null)
+{
+    <div class="alert alert-danger">
+        <strong>Error al conectar:</strong> @_error
+        <br /><small>Ejecute el script <code>30_migration_schema_version.sql</code> para crear la tabla de versiones.</small>
+    </div>
+}
+else
+{
+    <!-- Tarjetas resumen -->
+    <div style="display:flex;gap:12px;margin-bottom:18px;flex-wrap:wrap">
+        <div class="card" style="flex:1;min-width:140px;border-left:4px solid #10b981">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:2rem;font-weight:700;color:#00C9A7">@_versiones.Count</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">Migraciones aplicadas</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1;min-width:140px;border-left:4px solid #6366f1">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:2rem;font-weight:700;color:#60a5fa">@_ultimaVersion</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">\u00daltima versión</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1;min-width:140px;border-left:4px solid #f59e0b">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:1.1rem;font-weight:700;color:#F59E0B">@_ultimaFecha</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">\u00daltima aplicación</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tabla de versiones -->
+    <div class="card">
+        <div class="card-body" style="padding:0">
+            <!-- Cabecera de la tabla -->
+            <div style="padding:14px 20px;border-bottom:2px solid #1A2F50;display:flex;justify-content:space-between;align-items:center;background:#0D1B2A">
+                <span style="font-size:1rem;font-weight:700;color:#E2EEFF">Historial de Migraciones</span>
+                <span style="font-size:0.85rem;color:#6B8AAB;background:#1A2F50;padding:3px 10px;border-radius:12px">
+                    @_versiones.Count migraciones
+                </span>
+            </div>
+            <div style="overflow-x:auto">
+                <table style="width:100%;border-collapse:collapse">
+                    <thead>
+                        <tr style="background:#1e3a5f">
+                            <th style="padding:12px 16px;text-align:center;width:90px;color:white;font-size:0.85rem;font-weight:600;letter-spacing:.04em">VERSIÓN</th>
+                            <th style="padding:12px 16px;text-align:left;color:white;font-size:0.85rem;font-weight:600;letter-spacing:.04em">DESCRIPCIÓN</th>
+                            <th style="padding:12px 16px;text-align:center;width:170px;color:white;font-size:0.85rem;font-weight:600;letter-spacing:.04em;white-space:nowrap">FECHA APLICADO</th>
+                            <th style="padding:12px 16px;text-align:center;width:150px;color:white;font-size:0.85rem;font-weight:600;letter-spacing:.04em">APLICADO POR</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{ int idx = 0; }
+                        @foreach (var v in _versiones.OrderByDescending(x => x.FechaAplicado))
+                        {
+                            var bgRow = idx++ % 2 == 0 ? "#111F35" : "#0D1B2A";
+                            <tr style="background:@bgRow;border-bottom:1px solid #1A2F50;transition:background .15s"
+                                onmouseover="this.style.background='rgba(0,201,167,0.08)'"
+                                onmouseout="this.style.background='@bgRow'">
+                                <td style="padding:11px 16px;text-align:center">
+                                    <span style="display:inline-block;background:#1A3060;color:#60a5fa;padding:3px 12px;border-radius:20px;font-weight:700;font-size:0.85rem;font-family:monospace;min-width:40px">
+                                        @v.Version
+                                    </span>
+                                </td>
+                                <td style="padding:11px 16px;color:#E2EEFF;font-size:0.9rem;line-height:1.4">
+                                    @v.Descripcion
+                                </td>
+                                <td style="padding:11px 16px;text-align:center;color:#E2EEFF;font-size:0.88rem;white-space:nowrap">
+                                    @v.FechaAplicado.ToString("dd/MM/yyyy")
+                                    <br />
+                                    <span style="color:#6B8AAB;font-size:0.8rem">@v.FechaAplicado.ToString("HH:mm:ss")</span>
+                                </td>
+                                <td style="padding:11px 16px;text-align:center">
+                                    <span style="background:@(v.AplicadoPor == "RETROACTIVO" ? "#1A2F50" : "#0A2A1A");
+                                                 color:@(v.AplicadoPor == "RETROACTIVO" ? "#6B8AAB" : "#00C9A7");
+                                                 padding:2px 10px;border-radius:12px;font-size:0.8rem;font-weight:500">
+                                        @v.AplicadoPor
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Instrucción para nuevas migraciones -->
+    <div class="card" style="margin-top:18px;border-left:4px solid #6366f1">
+        <div class="card-body" style="padding:14px 18px">
+            <div style="font-weight:600;color:#E2EEFF;margin-bottom:8px">Patrón para nuevas migraciones</div>
+            <pre style="background:#1f2937;color:#f3f4f6;padding:14px;border-radius:6px;font-size:0.78rem;overflow-x:auto;margin:0">-- Archivo: 31_descripcion.sql
+IF NOT EXISTS (SELECT 1 FROM Sistema.SchemaVersion WHERE Version = '31')
+BEGIN
+    -- ... código de la migración ...
+
+    INSERT INTO Sistema.SchemaVersion (Version, Descripcion)
+    VALUES ('31', 'Descripción breve del cambio');
+END</pre>
+            <div style="margin-top:10px;font-size:0.82rem;color:#6B8AAB">
+                Para aplicar migraciones desde consola:
+                <code style="background:#1A2F50;padding:2px 6px;border-radius:3px">.\.Run-Migrations.ps1</code>
+                &nbsp;|&nbsp; Solo ver pendientes:
+                <code style="background:#1A2F50;padding:2px 6px;border-radius:3px">.\.Run-Migrations.ps1 -DryRun</code>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    record VersionDb(string Version, string Descripcion, DateTime FechaAplicado, string AplicadoPor);
+
+    List<VersionDb> _versiones   = new();
+    bool            _cargando    = true;
+    string?         _error       = null;
+    string          _ultimaVersion = "-";
+    string          _ultimaFecha   = "-";
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+
+    async Task CargarAsync()
+    {
+        _cargando = true;
+        _error    = null;
+        StateHasChanged();
+
+        try
+        {
+            var cs = Configuration.GetConnectionString("PosDatabase")!;
+            _versiones = await Task.Run(() =>
+            {
+                var list = new List<VersionDb>();
+                using var conn = new Microsoft.Data.SqlClient.SqlConnection(cs);
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT Version, Descripcion, FechaAplicado, AplicadoPor
+                    FROM Sistema.SchemaVersion
+                    ORDER BY FechaAplicado DESC";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    list.Add(new VersionDb(
+                        r.GetString(0),
+                        r.GetString(1),
+                        r.GetDateTime(2),
+                        r.GetString(3)));
+                return list;
+            });
+
+            if (_versiones.Any())
+            {
+                var ultima = _versiones.OrderByDescending(x => x.FechaAplicado).First();
+                _ultimaVersion = ultima.Version;
+                _ultimaFecha   = ultima.FechaAplicado.ToString("dd/MM/yyyy HH:mm");
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        _cargando = false;
+    }
+}

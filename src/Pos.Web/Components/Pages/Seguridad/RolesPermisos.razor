@@ -1,0 +1,385 @@
+@page "/seguridad/roles"
+@inject RolService RolSvc
+@inject PermisoService PermisoSvc
+
+<PageTitle>Roles y Permisos — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Roles y Permisos</div>
+        <div class="page-subtitle">Gestión de roles y control de acceso por pantalla</div>
+    </div>
+    <button class="btn btn-primary" @onclick="NuevoRol">+ Nuevo Rol</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<div style="display:grid;grid-template-columns:280px 1fr;gap:16px;align-items:start">
+
+    <!-- Lista de roles -->
+    <div>
+        <div class="card" style="padding:0;overflow:hidden">
+            @foreach (var r in _roles)
+            {
+                var rr = r;
+                <div style="padding:12px 16px;cursor:pointer;border-bottom:1px solid var(--border);
+                            background:@(_rolSel?.Id == r.Id ? "rgba(0,201,167,0.08)" : "transparent")"
+                     @onclick="() => SeleccionarRol(rr)">
+                    <div style="display:flex;justify-content:space-between;align-items:center">
+                        <div>
+                            <div style="font-weight:600;font-size:14px">@r.Nombre</div>
+                            <div style="font-size:12px;color:var(--text-muted)">@r.TotalUsuarios usuarios</div>
+                        </div>
+                        <div style="display:flex;gap:4px;align-items:center">
+                            @if (r.EsRolSistema)
+                            {
+                                <span class="badge badge-warning" style="font-size:10px">SISTEMA</span>
+                            }
+                            @if (!r.Activo)
+                            {
+                                <span class="badge badge-danger" style="font-size:10px">INACTIVO</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+            @if (_roles.Count == 0)
+            {
+                <div style="padding:24px;text-align:center;color:var(--text-muted)">Sin roles.</div>
+            }
+        </div>
+    </div>
+
+    <!-- Detalle del rol seleccionado -->
+    @if (_rolSel != null)
+    {
+        <div>
+            <!-- Info del rol -->
+            <div class="card" style="margin-bottom:12px">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+                    <strong>@(_editandoRol ? "Editar Rol" : _rolSel.Nombre)</strong>
+                    @if (!_rolSel.EsRolSistema)
+                    {
+                        <div style="display:flex;gap:6px">
+                            @if (!_editandoRol)
+                            {
+                                <button class="btn btn-sm btn-secondary" @onclick="() => _editandoRol = true">✏ Editar</button>
+                                <button class="btn btn-sm btn-danger" @onclick="EliminarRol">🗑 Eliminar</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-primary" @onclick="GuardarRol" disabled="@_guardando">💾 Guardar</button>
+                                <button class="btn btn-sm btn-secondary" @onclick="() => _editandoRol = false">Cancelar</button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <span style="font-size:12px;color:var(--text-muted)">Rol protegido del sistema</span>
+                    }
+                </div>
+                <div style="padding:16px">
+                    @if (_editandoRol)
+                    {
+                        <div class="form-group">
+                            <label class="form-label">Nombre *</label>
+                            <input class="form-control" @bind="_fNombre" />
+                        </div>
+                        <div class="form-group" style="margin-bottom:0">
+                            <label class="form-label">Descripción</label>
+                            <input class="form-control" @bind="_fDescripcion" />
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="color:var(--text-muted);font-size:13px">
+                            @(string.IsNullOrEmpty(_rolSel.Descripcion) ? "Sin descripción." : _rolSel.Descripcion)
+                        </div>
+                    }
+                    @if (!string.IsNullOrEmpty(_msgRol))
+                    {
+                        <div class="alert-danger" style="margin-top:8px">@_msgRol</div>
+                    }
+                </div>
+            </div>
+
+            <!-- Permisos por pantalla -->
+            <div class="card" style="padding:0;overflow:hidden">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <strong>Permisos por Pantalla</strong>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                        <button class="btn btn-sm btn-secondary" @onclick="() => ToggleSistema(true)" title="Dar todos los permisos">✅ Conceder todo</button>
+                        <button class="btn btn-sm btn-secondary" @onclick="() => ToggleSistema(false)" title="Quitar todos los permisos">🚫 Revocar todo</button>
+                        <button class="btn btn-sm btn-primary" @onclick="GuardarPermisos" disabled="@_guardando">
+                            @(_guardando ? "Guardando..." : "💾 Guardar Permisos")
+                        </button>
+                    </div>
+                </div>
+
+                @if (_permisos.Count == 0)
+                {
+                    <div style="padding:24px;text-align:center;color:var(--text-muted)">
+                        No hay pantallas configuradas en el menú.
+                    </div>
+                }
+                else
+                {
+                    <div style="overflow-x:auto">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="min-width:160px">Pantalla</th>
+                                    <th style="text-align:center;width:70px">Leer</th>
+                                    <th style="text-align:center;width:70px">Crear</th>
+                                    <th style="text-align:center;width:70px">Editar</th>
+                                    <th style="text-align:center;width:70px">Eliminar</th>
+                                    <th style="text-align:center;width:70px">Exportar</th>
+                                    <th style="text-align:center;width:60px">Todo</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var grupo in _permisos.GroupBy(x => x.ModuloCodigo).OrderBy(g => g.Key))
+                                {
+                                    var gk     = grupo.Key;
+                                    var items  = grupo.ToList();
+                                    var todosL = items.All(p => p.PuedeLeer);
+                                    var todosC = items.All(p => p.PuedeCrear);
+                                    var todosE = items.All(p => p.PuedeEditar);
+                                    var todosD = items.All(p => p.PuedeEliminar);
+                                    var todosX = items.All(p => p.PuedeExportar);
+                                    var todoM  = todosL && todosC && todosE && todosD && todosX;
+                                    <!-- Fila cabecera de módulo con checkboxes bulk -->
+                                    <tr style="background:var(--surface-2, rgba(0,0,0,0.06))">
+                                        <td style="padding:6px 12px;font-weight:700;font-size:12px;
+                                                   letter-spacing:.5px;color:var(--primary);
+                                                   text-transform:uppercase">
+                                            @IconoModulo(gk) @gk
+                                        </td>
+                                        <td style="text-align:center">
+                                            <input type="checkbox" checked="@todosL" title="Leer — módulo completo"
+                                                   @onchange="e => ToggleModulo(items, x => x.PuedeLeer = (bool)(e.Value ?? false))" />
+                                        </td>
+                                        <td style="text-align:center">
+                                            <input type="checkbox" checked="@todosC" title="Crear — módulo completo"
+                                                   @onchange="e => ToggleModulo(items, x => x.PuedeCrear = (bool)(e.Value ?? false))" />
+                                        </td>
+                                        <td style="text-align:center">
+                                            <input type="checkbox" checked="@todosE" title="Editar — módulo completo"
+                                                   @onchange="e => ToggleModulo(items, x => x.PuedeEditar = (bool)(e.Value ?? false))" />
+                                        </td>
+                                        <td style="text-align:center">
+                                            <input type="checkbox" checked="@todosD" title="Eliminar — módulo completo"
+                                                   @onchange="e => ToggleModulo(items, x => x.PuedeEliminar = (bool)(e.Value ?? false))" />
+                                        </td>
+                                        <td style="text-align:center">
+                                            <input type="checkbox" checked="@todosX" title="Exportar — módulo completo"
+                                                   @onchange="e => ToggleModulo(items, x => x.PuedeExportar = (bool)(e.Value ?? false))" />
+                                        </td>
+                                        <td style="text-align:center">
+                                            <input type="checkbox" checked="@todoM" title="Todo el módulo"
+                                                   @onchange="e => ToggleModulo(items, x => ToggleTodo(x, (bool)(e.Value ?? false)))" />
+                                        </td>
+                                    </tr>
+                                    <!-- Filas de pantallas del módulo -->
+                                    @foreach (var p in items)
+                                    {
+                                        var pp = p;
+                                        var todo = p.PuedeLeer && p.PuedeCrear && p.PuedeEditar && p.PuedeEliminar && p.PuedeExportar;
+                                        <tr>
+                                            <td style="padding-left:24px;font-size:13px">@pp.PantallaTitulo</td>
+                                            <td style="text-align:center">
+                                                <input type="checkbox" checked="@pp.PuedeLeer"
+                                                       @onchange="e => pp.PuedeLeer = (bool)(e.Value ?? false)" />
+                                            </td>
+                                            <td style="text-align:center">
+                                                <input type="checkbox" checked="@pp.PuedeCrear"
+                                                       @onchange="e => pp.PuedeCrear = (bool)(e.Value ?? false)" />
+                                            </td>
+                                            <td style="text-align:center">
+                                                <input type="checkbox" checked="@pp.PuedeEditar"
+                                                       @onchange="e => pp.PuedeEditar = (bool)(e.Value ?? false)" />
+                                            </td>
+                                            <td style="text-align:center">
+                                                <input type="checkbox" checked="@pp.PuedeEliminar"
+                                                       @onchange="e => pp.PuedeEliminar = (bool)(e.Value ?? false)" />
+                                            </td>
+                                            <td style="text-align:center">
+                                                <input type="checkbox" checked="@pp.PuedeExportar"
+                                                       @onchange="e => pp.PuedeExportar = (bool)(e.Value ?? false)" />
+                                            </td>
+                                            <td style="text-align:center">
+                                                <input type="checkbox" checked="@todo"
+                                                       @onchange="e => ToggleTodo(pp, (bool)(e.Value ?? false))" />
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                @if (!string.IsNullOrEmpty(_msgPerm))
+                {
+                    <div style="padding:8px 16px">
+                        <div class="alert-danger">@_msgPerm</div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else if (_creandoRol)
+    {
+        <div class="card">
+            <div class="card-header"><strong>Nuevo Rol</strong></div>
+            <div style="padding:16px">
+                <div class="form-group">
+                    <label class="form-label">Nombre *</label>
+                    <input class="form-control" @bind="_fNombre" placeholder="Ej: Vendedor" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Descripción</label>
+                    <input class="form-control" @bind="_fDescripcion" placeholder="Opcional..." />
+                </div>
+                @if (!string.IsNullOrEmpty(_msgRol))
+                {
+                    <div class="alert-danger">@_msgRol</div>
+                }
+                <div style="display:flex;gap:8px">
+                    <button class="btn btn-primary" @onclick="GuardarNuevoRol" disabled="@_guardando">💾 Crear</button>
+                    <button class="btn btn-secondary" @onclick="() => _creandoRol = false">Cancelar</button>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="card" style="padding:32px;text-align:center;color:var(--text-muted)">
+            Selecciona un rol para ver y editar sus permisos por pantalla.
+        </div>
+    }
+</div>
+
+@code {
+    private List<Rol>     _roles    = new();
+    private List<Permiso> _permisos = new();
+    private Rol?          _rolSel;
+
+    private bool   _editandoRol, _creandoRol, _guardando;
+    private string _fNombre      = string.Empty;
+    private string _fDescripcion = string.Empty;
+    private string _msg      = string.Empty;
+    private string _msgRol   = string.Empty;
+    private string _msgPerm  = string.Empty;
+    private bool   _error;
+
+    protected override async Task OnInitializedAsync() => await CargarRoles();
+
+    private async Task CargarRoles()
+    {
+        var r = await RolSvc.GetAllAsync();
+        if (r.IsSuccess) _roles = r.Data!;
+    }
+
+    private async Task SeleccionarRol(Rol rol)
+    {
+        _rolSel       = rol;
+        _editandoRol  = false;
+        _creandoRol   = false;
+        _msgRol       = string.Empty;
+        _msgPerm      = string.Empty;
+        _fNombre      = rol.Nombre;
+        _fDescripcion = rol.Descripcion;
+
+        var r = await PermisoSvc.GetByRolAsync(rol.Id);
+        if (r.IsSuccess) _permisos = r.Data!;
+    }
+
+    private void NuevoRol()
+    {
+        _rolSel       = null;
+        _creandoRol   = true;
+        _editandoRol  = false;
+        _fNombre      = string.Empty;
+        _fDescripcion = string.Empty;
+        _msgRol       = string.Empty;
+    }
+
+    private async Task GuardarNuevoRol()
+    {
+        _msgRol = string.Empty; _guardando = true;
+        var r = await RolSvc.CrearAsync(_fNombre, _fDescripcion);
+        _guardando = false;
+        if (!r.IsSuccess) { _msgRol = r.ErrorMessage; return; }
+        _msg = $"Rol '{_fNombre}' creado."; _creandoRol = false;
+        await CargarRoles();
+    }
+
+    private async Task GuardarRol()
+    {
+        _msgRol = string.Empty; _guardando = true;
+        var r = await RolSvc.ActualizarAsync(_rolSel!.Id, _fNombre, _fDescripcion, _rolSel.Activo);
+        _guardando = false;
+        if (!r.IsSuccess) { _msgRol = r.ErrorMessage; return; }
+        _msg = "Rol actualizado."; _editandoRol = false;
+        await CargarRoles();
+        _rolSel = _roles.FirstOrDefault(x => x.Id == _rolSel!.Id);
+    }
+
+    private async Task EliminarRol()
+    {
+        if (_rolSel == null) return;
+        _guardando = true;
+        var r = await RolSvc.EliminarAsync(_rolSel.Id);
+        _guardando = false;
+        if (!r.IsSuccess) { _msgRol = r.ErrorMessage; _error = true; return; }
+        _msg = $"Rol '{_rolSel.Nombre}' eliminado."; _rolSel = null; _permisos = new();
+        await CargarRoles();
+    }
+
+    private async Task GuardarPermisos()
+    {
+        _msgPerm = string.Empty; _guardando = true;
+        foreach (var p in _permisos) p.RolId = _rolSel!.Id;
+        var r = await PermisoSvc.GuardarAsync(_permisos);
+        _guardando = false;
+        if (!r.IsSuccess) { _msgPerm = r.ErrorMessage; return; }
+        _msg = $"Permisos del rol '{_rolSel!.Nombre}' guardados. El menú se actualizará cuando los usuarios vuelvan a iniciar sesión."; _error = false;
+    }
+
+    private static void ToggleTodo(Permiso p, bool valor)
+    {
+        p.PuedeLeer     = valor;
+        p.PuedeCrear    = valor;
+        p.PuedeEditar   = valor;
+        p.PuedeEliminar = valor;
+        p.PuedeExportar = valor;
+    }
+
+    private void ToggleSistema(bool valor)
+    {
+        foreach (var p in _permisos)
+            ToggleTodo(p, valor);
+    }
+
+    private static void ToggleModulo(List<Permiso> items, Action<Permiso> accion)
+    {
+        foreach (var p in items)
+            accion(p);
+    }
+
+    private static string IconoModulo(string modulo) => modulo switch
+    {
+        "INVENTARIO" => "📦",
+        "COMPRAS"    => "🛒",
+        "VENTAS"     => "🧾",
+        "CAJA"       => "💵",
+        "CLIENTES"   => "👥",
+        "REPORTES"   => "📊",
+        "SEGURIDAD"  => "🔐",
+        _            => "▸"
+    };
+}

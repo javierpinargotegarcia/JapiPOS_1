@@ -1,0 +1,271 @@
+@page "/inventario/informes/productos"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@using Pos.Web.Core
+@inject ProductoService ProductoSvc
+@inject CategoriaService CategoriaSvc
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Informe de Productos</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">📦 Catálogo de Productos</div>
+        <div class="page-subtitle">Características, costos, precios y stock por producto</div>
+    </div>
+    <div style="display:flex;gap:8px">
+        <button class="btn btn-secondary" @onclick="ExportarExcel">📥 Excel</button>
+        <button class="btn btn-secondary" @onclick="Imprimir">🖨 Imprimir</button>
+    </div>
+</div>
+
+<!-- Filtros -->
+<div class="filters-bar">
+    <span class="filter-label">Producto:</span>
+    <input type="text" class="form-control" style="width:220px" placeholder="Nombre o código…"
+           @bind="_busqueda" @bind:event="oninput" />
+
+    <span class="filter-label">Categoría:</span>
+    <select class="form-control" style="width:180px" @bind="_catFiltro">
+        <option value="0">Todas</option>
+        @foreach (var c in _categorias)
+        {
+            <option value="@c.Id">@c.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Estado:</span>
+    <select class="form-control" style="width:150px" @bind="_estadoFiltro">
+        <option value="todos">Todos</option>
+        <option value="activo">Activos</option>
+        <option value="inactivo">Inactivos</option>
+    </select>
+
+    <span class="filter-label">Stock:</span>
+    <select class="form-control" style="width:150px" @bind="_stockFiltro">
+        <option value="todos">Todos</option>
+        <option value="bajo">Bajo mínimo</option>
+        <option value="ok">Normal</option>
+        <option value="cero">Sin stock</option>
+    </select>
+
+    <span class="filter-label">Impuesto:</span>
+    <select class="form-control" style="width:140px" @bind="_impuestoFiltro">
+        <option value="todos">Todos</option>
+        <option value="si">Con IVA</option>
+        <option value="no">Sin IVA</option>
+    </select>
+
+    <button class="btn btn-secondary btn-sm" @onclick="Aplicar">🔍 Aplicar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+<!-- Resumen rápido -->
+@{
+    var totalProductos  = _lista.Count;
+    var totalActivos    = _lista.Count(p => p.Activo);
+    var totalSinStock   = _lista.Count(p => p.StockActual == 0);
+    var totalBajoMin    = _lista.Count(p => p.StockActual > 0 && p.StockActual < p.StockMinimo);
+    var valorTotal      = _lista.Sum(p => p.StockActual * p.CostoPromedio);
+}
+<div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap">
+    <div class="kpi-mini">
+        <span class="kpi-mini-val">@totalProductos</span>
+        <span class="kpi-mini-lbl">Productos</span>
+    </div>
+    <div class="kpi-mini">
+        <span class="kpi-mini-val" style="color:var(--green)">@totalActivos</span>
+        <span class="kpi-mini-lbl">Activos</span>
+    </div>
+    <div class="kpi-mini">
+        <span class="kpi-mini-val" style="color:var(--orange)">@totalBajoMin</span>
+        <span class="kpi-mini-lbl">Bajo mínimo</span>
+    </div>
+    <div class="kpi-mini">
+        <span class="kpi-mini-val" style="color:var(--danger)">@totalSinStock</span>
+        <span class="kpi-mini-lbl">Sin stock</span>
+    </div>
+    <div class="kpi-mini" style="margin-left:auto">
+        <span class="kpi-mini-val" style="color:var(--primary)">$@valorTotal.ToString("N2")</span>
+        <span class="kpi-mini-lbl">Valor inventario</span>
+    </div>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Código</th>
+                    <th>Producto</th>
+                    <th>Categoría</th>
+                    <th>Unidad</th>
+                    <th style="text-align:right">P. Costo</th>
+                    <th style="text-align:right">Costo Prom.</th>
+                    <th style="text-align:right">P. Venta</th>
+                    <th style="text-align:right">Margen %</th>
+                    <th style="text-align:right">IVA %</th>
+                    <th style="text-align:right">Stock</th>
+                    <th style="text-align:right">Mín.</th>
+                    <th>Creación</th>
+                    <th>Modificación</th>
+                    <th style="text-align:center">Estado</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in _lista)
+                {
+                    var bajMin = p.StockActual > 0 && p.StockActual < p.StockMinimo;
+                    <tr class="@(p.StockActual == 0 && p.Activo ? "row-sal" : bajMin ? "row-bajo" : "")">
+                        <td style="font-size:12px;color:var(--text-muted)">@p.Codigo</td>
+                        <td style="font-weight:500">
+                            @p.Nombre
+                            @if (!string.IsNullOrWhiteSpace(p.Descripcion))
+                            {
+                                <div style="font-size:11px;color:var(--text-muted);margin-top:2px">@p.Descripcion</div>
+                            }
+                        </td>
+                        <td class="text-muted">@p.CategoriaNombre</td>
+                        <td class="text-muted">@p.UnidadMedidaNombre</td>
+                        <td style="text-align:right;color:var(--orange)">$@p.PrecioCosto.ToString("N4")</td>
+                        <td style="text-align:right">$@p.CostoPromedio.ToString("N4")</td>
+                        <td style="text-align:right;font-weight:600">$@p.PrecioVenta.ToString("N4")</td>
+                        <td style="text-align:right;color:@(p.MargenGanancia >= 20 ? "var(--green)" : p.MargenGanancia >= 10 ? "var(--orange)" : "var(--danger)")">
+                            @p.MargenGanancia.ToString("N1")%
+                        </td>
+                        <td style="text-align:right;color:var(--text-muted)">
+                            @(p.AplicaImpuesto ? p.PorcentajeImpuesto.ToString("N0") + "%" : "—")
+                        </td>
+                        <td style="text-align:right;font-weight:600">
+                            @p.StockActual.ToString("N2")
+                            @if (p.StockActual == 0 && p.Activo)
+                            { <span class="badge badge-danger" style="margin-left:4px;font-size:10px">0</span> }
+                            else if (bajMin)
+                            { <span class="badge badge-warning" style="margin-left:4px;font-size:10px">BAJO</span> }
+                        </td>
+                        <td style="text-align:right;color:var(--text-muted)">@p.StockMinimo.ToString("N2")</td>
+                        <td style="font-size:12px;white-space:nowrap">@p.FechaCreacion.ToString("dd/MM/yyyy")</td>
+                        <td style="font-size:12px;white-space:nowrap;color:var(--text-muted)">
+                            @(p.FechaModificacion.HasValue ? p.FechaModificacion.Value.ToString("dd/MM/yyyy") : "—")
+                        </td>
+                        <td style="text-align:center">
+                            @if (p.Activo)
+                            { <span class="badge badge-success" style="font-size:10px">Activo</span> }
+                            else
+                            { <span class="badge badge-danger" style="font-size:10px">Inactivo</span> }
+                        </td>
+                    </tr>
+                }
+                @if (!_lista.Any())
+                {
+                    <tr><td colspan="14" style="text-align:center;padding:32px;color:var(--text-muted)">Sin registros</td></tr>
+                }
+            </tbody>
+            @if (_lista.Any())
+            {
+                <tfoot>
+                    <tr style="background:var(--surface-2);font-weight:700;border-top:2px solid var(--border)">
+                        <td colspan="4">TOTAL (@_lista.Count productos)</td>
+                        <td colspan="5"></td>
+                        <td style="text-align:right">@_lista.Sum(p => p.StockActual).ToString("N2")</td>
+                        <td colspan="4"></td>
+                    </tr>
+                </tfoot>
+            }
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<Producto>  _todos      = new();
+    private List<Producto>  _lista      = new();
+    private List<Categoria> _categorias = new();
+
+    private int    _catFiltro      = 0;
+    private string _estadoFiltro   = "activo";
+    private string _stockFiltro    = "todos";
+    private string _impuestoFiltro = "todos";
+    private string _busqueda       = string.Empty;
+    private string _error          = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tp = ProductoSvc.GetAllAsync();
+        var tc = CategoriaSvc.GetAllAsync();
+        await Task.WhenAll(tp, tc);
+
+        if (tp.Result.IsSuccess) { _todos = tp.Result.Data!; }
+        else _error = tp.Result.ErrorMessage ?? "Error al cargar productos.";
+        if (tc.Result.IsSuccess) _categorias = tc.Result.Data!;
+
+        Aplicar();
+    }
+
+    private void Aplicar()
+    {
+        var busq = _busqueda.Trim().ToLowerInvariant();
+        _lista = _todos
+            .Where(p => string.IsNullOrEmpty(busq) ||
+                        p.Nombre.ToLowerInvariant().Contains(busq) ||
+                        p.Codigo.ToLowerInvariant().Contains(busq) ||
+                        p.Descripcion.ToLowerInvariant().Contains(busq))
+            .Where(p => _catFiltro == 0 || p.CategoriaId == _catFiltro)
+            .Where(p => _estadoFiltro switch
+            {
+                "activo"   => p.Activo,
+                "inactivo" => !p.Activo,
+                _          => true
+            })
+            .Where(p => _stockFiltro switch
+            {
+                "bajo" => p.StockActual > 0 && p.StockActual < p.StockMinimo,
+                "cero" => p.StockActual == 0,
+                "ok"   => p.StockActual >= p.StockMinimo,
+                _      => true
+            })
+            .Where(p => _impuestoFiltro switch
+            {
+                "si" => p.AplicaImpuesto,
+                "no" => !p.AplicaImpuesto,
+                _    => true
+            })
+            .OrderBy(p => p.CategoriaNombre)
+            .ThenBy(p => p.Nombre)
+            .ToList();
+    }
+
+    private async Task ExportarExcel()
+    {
+        var fecha = DateTime.Today.ToString("yyyyMMdd");
+        await ExcelSvc.ExportarAsync(
+            $"productos_{fecha}.xlsx",
+            "Catálogo de Productos",
+            _lista,
+            new ExcelColumna<Producto>[]
+            {
+                new("Código",           p => p.Codigo),
+                new("Producto",         p => p.Nombre),
+                new("Descripción",      p => p.Descripcion),
+                new("Categoría",        p => p.CategoriaNombre),
+                new("Unidad",           p => p.UnidadMedidaNombre),
+                new("P. Costo",         p => p.PrecioCosto,                        "#,##0.0000"),
+                new("Costo Promedio",   p => p.CostoPromedio,                      "#,##0.0000"),
+                new("Precio Venta",     p => p.PrecioVenta,                        "#,##0.0000"),
+                new("Margen %",         p => p.MargenGanancia,                     "#,##0.00"),
+                new("Aplica IVA",       p => p.AplicaImpuesto ? "Sí" : "No"),
+                new("% IVA",            p => p.AplicaImpuesto ? p.PorcentajeImpuesto : 0m, "#,##0.00"),
+                new("Stock Actual",     p => p.StockActual,                        "#,##0.00"),
+                new("Stock Mínimo",     p => p.StockMinimo,                        "#,##0.00"),
+                new("Valor Inventario", p => p.StockActual * p.CostoPromedio,      "#,##0.00"),
+                new("Fecha Creación",   p => p.FechaCreacion.ToString("dd/MM/yyyy")),
+                new("Última Modif.",    p => p.FechaModificacion.HasValue ? p.FechaModificacion.Value.ToString("dd/MM/yyyy") : ""),
+                new("Estado",           p => p.Activo ? "Activo" : "Inactivo"),
+            });
+    }
+
+    private void Imprimir() { }
+}

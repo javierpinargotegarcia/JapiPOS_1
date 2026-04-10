@@ -1,0 +1,246 @@
+@page "/compras/informes/deuda-pagos"
+@inject OrdenCompraService OCSvc
+
+<PageTitle>Deuda vs Pagos — Compras</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">💳 Deuda vs Pagos</div>
+        <div class="page-subtitle">Saldo pendiente con proveedores vs órdenes recibidas</div>
+    </div>
+    <button class="btn btn-secondary btn-sm" @onclick="Cargar">↺ Actualizar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@if (_cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+
+@{
+    var deuda   = _ocs.Where(o => o.Estado == "PENDIENTE").ToList();
+    var pagados = _ocs.Where(o => o.Estado == "RECIBIDA").ToList();
+    var totalDeuda   = deuda.Sum(o => o.TotalImporte);
+    var totalPagado  = pagados.Sum(o => o.TotalImporte);
+    var totalGeneral = totalDeuda + totalPagado;
+
+    var porProveedor = _ocs
+        .GroupBy(o => o.ProveedorNombre)
+        .Select(g => (
+            Proveedor : g.Key,
+            Deuda     : g.Where(o => o.Estado == "PENDIENTE").Sum(o => o.TotalImporte),
+            Pagado    : g.Where(o => o.Estado == "RECIBIDA" ).Sum(o => o.TotalImporte),
+            OcTotal   : g.Count()
+        ))
+        .OrderByDescending(x => x.Deuda + x.Pagado)
+        .ToList();
+
+    var maxBarra = porProveedor.Any() ? porProveedor.Max(x => x.Deuda + x.Pagado) : 1m;
+}
+
+@if (!_cargando)
+{
+    <!-- KPIs -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px">
+        <div style="background:linear-gradient(135deg,#7c1d24,#e53935);border-radius:10px;padding:18px 20px;color:#fff">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;opacity:.8;margin-bottom:4px">⚠ Deuda Total (Pendiente)</div>
+            <div style="font-size:24px;font-weight:800">$@totalDeuda.ToString("N2")</div>
+            <div style="font-size:11px;opacity:.7;margin-top:2px">@deuda.Count OC pendiente(s)</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#004d3d,#00C9A7);border-radius:10px;padding:18px 20px;color:#fff">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;opacity:.8;margin-bottom:4px">✅ Total Pagado (Recibido)</div>
+            <div style="font-size:24px;font-weight:800">$@totalPagado.ToString("N2")</div>
+            <div style="font-size:11px;opacity:.7;margin-top:2px">@pagados.Count OC recibida(s)</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--primary);margin-bottom:4px">📊 Total Histórico</div>
+            <div style="font-size:22px;font-weight:800;color:var(--primary)">$@totalGeneral.ToString("N2")</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px">@_ocs.Count OC en total</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--orange);margin-bottom:4px">🏢 Proveedores con Deuda</div>
+            <div style="font-size:32px;font-weight:800;color:var(--orange)">
+                @porProveedor.Count(x => x.Deuda > 0)
+            </div>
+        </div>
+    </div>
+
+    <!-- Barra de progreso global deuda vs pagado -->
+    @if (totalGeneral > 0)
+    {
+        var pctDeuda  = (double)(totalDeuda  / totalGeneral * 100);
+        var pctPagado = (double)(totalPagado / totalGeneral * 100);
+        <div class="card" style="padding:16px;margin-bottom:16px">
+            <div style="font-weight:700;font-size:13px;margin-bottom:10px">📊 Proporción Deuda vs Pagado</div>
+            <div style="display:flex;height:18px;border-radius:9px;overflow:hidden;margin-bottom:8px">
+                <div style="width:@(pctDeuda.ToString("F1"))%;background:#e53935;transition:width .5s" title="Deuda: $@totalDeuda.ToString("N2")"></div>
+                <div style="width:@(pctPagado.ToString("F1"))%;background:#00C9A7;transition:width .5s" title="Pagado: $@totalPagado.ToString("N2")"></div>
+            </div>
+            <div style="display:flex;gap:20px;font-size:12px">
+                <div style="display:flex;align-items:center;gap:5px">
+                    <div style="width:12px;height:12px;border-radius:3px;background:#e53935"></div>
+                    <span>Pendiente @pctDeuda.ToString("N1")%</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:5px">
+                    <div style="width:12px;height:12px;border-radius:3px;background:#00C9A7"></div>
+                    <span>Recibido @pctPagado.ToString("N1")%</span>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Por proveedor -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+
+        <!-- Gráfico barras por proveedor -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px">
+                🏢 Deuda vs Pagos por Proveedor
+            </div>
+            <div style="padding:12px 16px">
+                @foreach (var p in porProveedor.Take(10))
+                {
+                    var pctDeudaBar  = maxBarra > 0 ? (double)(p.Deuda  / maxBarra * 100) : 0;
+                    var pctPagadoBar = maxBarra > 0 ? (double)(p.Pagado / maxBarra * 100) : 0;
+                    <div style="margin-bottom:12px">
+                        <div style="font-size:12px;font-weight:600;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                            @p.Proveedor
+                        </div>
+                        <div style="display:flex;gap:4px;margin-bottom:2px">
+                            <div style="width:@(pctDeudaBar.ToString("F1"))%;height:7px;background:#e53935;border-radius:3px;min-width:@(p.Deuda>0?"3px":"0")" title="Deuda: $@p.Deuda.ToString("N2")"></div>
+                        </div>
+                        <div style="display:flex;gap:4px;margin-bottom:2px">
+                            <div style="width:@(pctPagadoBar.ToString("F1"))%;height:7px;background:#00C9A7;border-radius:3px;min-width:@(p.Pagado>0?"3px":"0")" title="Pagado: $@p.Pagado.ToString("N2")"></div>
+                        </div>
+                        <div style="font-size:10px;color:var(--text-muted)">
+                            Deuda: <span style="color:#e53935;font-weight:600">$@p.Deuda.ToString("N0")</span>
+                            &nbsp;·&nbsp; Pagado: <span style="color:#00C9A7;font-weight:600">$@p.Pagado.ToString("N0")</span>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- OC Pendientes (deuda) -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px;display:flex;align-items:center;gap:8px">
+                ⚠ OC Pendientes
+                @if (deuda.Any())
+                { <span class="badge badge-danger">@deuda.Count</span> }
+            </div>
+            @if (deuda.Any())
+            {
+                <div class="table-wrapper" style="max-height:320px">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>N° OC</th>
+                                <th>Proveedor</th>
+                                <th>Fecha</th>
+                                <th style="text-align:right">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var oc in deuda.OrderByDescending(o => o.TotalImporte))
+                            {
+                                <tr>
+                                    <td style="font-weight:600;color:var(--danger)">@oc.Numero</td>
+                                    <td style="font-size:12px">@oc.ProveedorNombre</td>
+                                    <td style="font-size:11px;color:var(--text-muted)">@oc.FechaCreacion.ToString("dd/MM/yy")</td>
+                                    <td style="text-align:right;font-weight:700;color:var(--danger)">$@oc.TotalImporte.ToString("N2")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr style="font-weight:700">
+                                <td colspan="3">Total deuda</td>
+                                <td style="text-align:right;color:var(--danger)">$@totalDeuda.ToString("N2")</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <div style="padding:24px;text-align:center;color:var(--success);font-size:13px">
+                    ✔ Sin órdenes de compra pendientes.
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Resumen tabla por proveedor -->
+    <div class="card" style="padding:0;overflow:hidden">
+        <div style="padding:10px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px">
+            📋 Resumen por Proveedor
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Proveedor</th>
+                        <th style="text-align:right">OC Totales</th>
+                        <th style="text-align:right">Pagado</th>
+                        <th style="text-align:right">Deuda</th>
+                        <th style="text-align:right">% Pagado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in porProveedor)
+                    {
+                        var total  = p.Deuda + p.Pagado;
+                        var pctPag = total > 0 ? (double)(p.Pagado / total * 100) : 0;
+                        <tr>
+                            <td style="font-weight:600">@p.Proveedor</td>
+                            <td style="text-align:right">@p.OcTotal</td>
+                            <td style="text-align:right;color:var(--success);font-weight:600">$@p.Pagado.ToString("N2")</td>
+                            <td style="text-align:right;color:@(p.Deuda > 0 ? "var(--danger)" : "var(--text-muted)");font-weight:@(p.Deuda > 0 ? "700" : "400")">
+                                $@p.Deuda.ToString("N2")
+                            </td>
+                            <td style="text-align:right">
+                                <div style="display:flex;align-items:center;gap:6px;justify-content:flex-end">
+                                    <div style="width:60px;height:6px;background:var(--border);border-radius:3px;overflow:hidden">
+                                        <div style="width:@(pctPag.ToString("F1"))%;height:100%;background:#00C9A7;border-radius:3px"></div>
+                                    </div>
+                                    <span style="font-size:12px">@pctPag.ToString("N0")%</span>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="font-weight:700;background:var(--surface-2);border-top:2px solid var(--border)">
+                        <td>TOTAL</td>
+                        <td style="text-align:right">@_ocs.Count</td>
+                        <td style="text-align:right;color:var(--success)">$@totalPagado.ToString("N2")</td>
+                        <td style="text-align:right;color:var(--danger)">$@totalDeuda.ToString("N2")</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private List<OrdenCompra> _ocs     = new();
+    private bool              _cargando = true;
+    private string            _error   = string.Empty;
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    private async Task Cargar()
+    {
+        _cargando = true; _error = string.Empty; StateHasChanged();
+        var r = await OCSvc.GetAllAsync();
+        _cargando = false;
+        if (r.IsSuccess)
+            _ocs = r.Data!.Where(o => o.Estado != "ANULADA").ToList();
+        else
+            _error = r.ErrorMessage ?? "Error al cargar datos.";
+    }
+}

@@ -1,0 +1,571 @@
+@page "/inventario/transferencias"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@inject TransferenciaService TransferenciaSvc
+@inject BodegaService BodegaSvc
+@inject ProductoService ProductoSvc
+@inject SucursalService SucursalSvc
+@inject SessionContext Session
+
+<PageTitle>Transferencias entre Bodegas</PageTitle>
+
+@if (_vistaDetalle)
+{
+    <!-- ═══════════════════════════════════════════════════ -->
+    <!-- VISTA: NUEVA TRANSFERENCIA                         -->
+    <!-- ═══════════════════════════════════════════════════ -->
+    <div class="page-header">
+        <div>
+            <div class="page-title">Nueva Transferencia</div>
+            <div class="page-subtitle">Mover productos entre bodegas</div>
+        </div>
+        <button class="btn btn-secondary" @onclick="VolverLista">← Volver</button>
+    </div>
+
+    <!-- Cabecera -->
+    <div class="card" style="padding:20px;margin-bottom:12px">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
+
+            <!-- Origen -->
+            <div>
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px">ORIGEN</div>
+                <div class="form-group">
+                    <label class="form-label">Sucursal Origen</label>
+                    <select class="form-control" value="@_sucursalOrigenId" @onchange="OnSucursalOrigenChanged">
+                        <option value="0">— Todas —</option>
+                        @foreach (var s in _sucursales)
+                        {
+                            <option value="@s.Id">@s.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Bodega Origen *</label>
+                    <select class="form-control @(_errOrigen ? "input-error" : "")" @bind="_origenId">
+                        <option value="0">-- Seleccione --</option>
+                        @foreach (var b in _bodegasOrigen)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <!-- Destino -->
+            <div>
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px">DESTINO</div>
+                <div class="form-group">
+                    <label class="form-label">Sucursal Destino</label>
+                    <select class="form-control" value="@_sucursalDestinoId" @onchange="OnSucursalDestinoChanged">
+                        <option value="0">— Todas —</option>
+                        @foreach (var s in _sucursales)
+                        {
+                            <option value="@s.Id">@s.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Bodega Destino *</label>
+                    <select class="form-control @(_errDestino ? "input-error" : "")" @bind="_destinoId">
+                        <option value="0">-- Seleccione --</option>
+                        @foreach (var b in _bodegasDestino.Where(b => b.Id != _origenId))
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <!-- Observación -->
+            <div>
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px">DETALLE</div>
+                <div class="form-group">
+                    <label class="form-label">Observación *</label>
+                    <input class="form-control @(_errObs ? "input-error" : "")"
+                           @bind="_observacion" placeholder="Motivo de la transferencia…" />
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Buscar producto -->
+    <div class="card" style="padding:16px;margin-bottom:12px">
+        <div style="font-weight:600;margin-bottom:10px">Agregar Productos</div>
+        <div style="display:flex;gap:8px;align-items:flex-start;position:relative">
+            <input class="form-control" style="flex:1"
+                   @bind="_busqueda" @bind:event="oninput"
+                   @onkeydown="OnBuscarKey"
+                   placeholder="Buscar producto por nombre o código…" />
+            <button class="btn btn-secondary" @onclick="BuscarProductoAsync">🔍 Buscar</button>
+        </div>
+
+        @if (_resultados.Any())
+        {
+            <div style="border:1px solid var(--border);border-radius:6px;margin-top:6px;max-height:200px;overflow-y:auto">
+                @foreach (var p in _resultados)
+                {
+                    <div style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center"
+                         @onclick="() => AgregarProducto(p)"
+                         class="dropdown-item-hover">
+                        <div>
+                            <span style="font-weight:600">@p.Codigo</span>
+                            <span style="margin-left:8px">@p.Nombre</span>
+                        </div>
+                        <div style="font-size:12px;color:var(--text-muted)">
+                            Stock: @p.StockActual.ToString("N2")
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- Tabla de detalle -->
+    @if (_detalle.Any())
+    {
+        <div class="card" style="padding:0;overflow:hidden;margin-bottom:12px">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Código</th>
+                            <th>Producto</th>
+                            <th style="text-align:right">Stock Disp.</th>
+                            <th style="text-align:right;width:140px">Cantidad</th>
+                            <th style="width:48px"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _detalle)
+                        {
+                            <tr>
+                                <td style="font-weight:600;color:var(--text-muted)">@d.ProductoCodigo</td>
+                                <td>@d.ProductoNombre</td>
+                                <td style="text-align:right">
+                                    <span class="@(d.StockActual <= 0 ? "text-danger" : "")">
+                                        @d.StockActual.ToString("N2")
+                                    </span>
+                                </td>
+                                <td>
+                                    <input type="number" class="form-control @(d.Cantidad <= 0 || d.Cantidad > d.StockActual ? "input-error" : "")"
+                                           style="text-align:right"
+                                           min="0.01" step="0.01" max="@d.StockActual"
+                                           value="@d.Cantidad"
+                                           @onchange="e => CambiarCantidad(d, e)" />
+                                </td>
+                                <td>
+                                    <button class="btn btn-danger btn-sm" @onclick="() => QuitarProducto(d)">✕</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="alert alert-danger" style="margin-bottom:12px">@_error</div>
+        }
+
+        <div style="display:flex;gap:8px">
+            <button class="btn btn-primary" @onclick="EjecutarAsync" disabled="@_cargando">
+                ✅ Ejecutar Transferencia (@_detalle.Count productos)
+            </button>
+            <button class="btn btn-secondary" @onclick="VolverLista">Cancelar</button>
+        </div>
+
+        @if (_cargando)
+        {
+            <div class="loading-bar" style="margin-top:8px"><div class="loading-bar-inner"></div></div>
+        }
+    }
+}
+else
+{
+    <!-- ═══════════════════════════════════════════════════ -->
+    <!-- VISTA: HISTORIAL DE TRANSFERENCIAS                 -->
+    <!-- ═══════════════════════════════════════════════════ -->
+    <div class="page-header">
+        <div>
+            <div class="page-title">Transferencias entre Bodegas</div>
+            <div class="page-subtitle">Historial de movimientos entre almacenes</div>
+        </div>
+        <button class="btn btn-primary" @onclick="NuevaTransferencia">+ Nueva Transferencia</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="alert alert-danger">@_error</div>
+    }
+
+    <!-- Filtros -->
+    <div class="filters-bar">
+        <span class="filter-label">Desde:</span>
+        <input type="date" class="form-control" style="width:140px" @bind="_filtroDesde" @bind:format="yyyy-MM-dd" />
+        <span class="filter-label">Hasta:</span>
+        <input type="date" class="form-control" style="width:140px" @bind="_filtroHasta" @bind:format="yyyy-MM-dd" />
+
+        <span class="filter-label">Sucursal:</span>
+        <select class="form-control" style="width:160px" @bind="_filtroSucursalId">
+            <option value="0">Todas</option>
+            @foreach (var s in _sucursales)
+            {
+                <option value="@s.Id">@s.Nombre</option>
+            }
+        </select>
+
+        <span class="filter-label">Documento:</span>
+        <input type="text" class="form-control" style="width:130px" placeholder="Nº transferencia…"
+               @bind="_filtroDocumento" @bind:event="oninput" />
+
+        <span class="filter-label">Usuario:</span>
+        <select class="form-control" style="width:150px" @bind="_filtroUsuario">
+            <option value="">Todos</option>
+            @foreach (var u in _usuarios)
+            {
+                <option value="@u">@u</option>
+            }
+        </select>
+
+        <button class="btn btn-secondary btn-sm" @onclick="AplicarFiltros">🔍 Filtrar</button>
+    </div>
+
+    <div class="card" style="padding:0;overflow:hidden">
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Número</th>
+                        <th>Fecha</th>
+                        <th>Sucursal Origen</th>
+                        <th>Origen</th>
+                        <th></th>
+                        <th>Sucursal Destino</th>
+                        <th>Destino</th>
+                        <th style="text-align:right"># Prod.</th>
+                        <th>Observación</th>
+                        <th>Usuario</th>
+                        <th style="width:60px"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in ListaPaginada)
+                    {
+                        var sucOrigen  = SucursalDeBodega(t.BodegaOrigenId);
+                        var sucDestino = SucursalDeBodega(t.BodegaDestinoId);
+                        <tr>
+                            <td style="font-weight:700">@t.Numero</td>
+                            <td>@t.FechaCreacion.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td class="text-muted" style="font-size:12px">@sucOrigen</td>
+                            <td>@t.BodegaOrigenNombre</td>
+                            <td style="color:var(--primary);font-size:16px;text-align:center">→</td>
+                            <td class="text-muted" style="font-size:12px">@sucDestino</td>
+                            <td>@t.BodegaDestinoNombre</td>
+                            <td style="text-align:right">@t.TotalProductos</td>
+                            <td class="text-muted" style="font-size:12px">@t.Observacion</td>
+                            <td class="text-muted" style="font-size:12px">@t.UsuarioNombre</td>
+                            <td>
+                                <button class="btn btn-secondary btn-sm" @onclick="() => VerDetalle(t)">
+                                    Ver
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                    @if (!_historialFiltrado.Any() && !_cargando)
+                    {
+                        <tr><td colspan="11" style="text-align:center;padding:32px;color:var(--text-muted)">Sin transferencias.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Paginador Total="@_historialFiltrado.Count" @bind-Pagina="_pagina" @bind-TamanoPagina="_tamano" />
+        @if (_cargando)
+        {
+            <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+        }
+    </div>
+
+    <!-- Modal detalle de transferencia existente -->
+    @if (_transferenciaVer != null)
+    {
+        var sucOrig = SucursalDeBodega(_transferenciaVer.BodegaOrigenId);
+        var sucDest = SucursalDeBodega(_transferenciaVer.BodegaDestinoId);
+        <div class="modal-overlay" @onclick="CerrarModal">
+        <div class="modal-box" style="max-width:580px" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <div class="modal-title">@_transferenciaVer.Numero</div>
+                <button class="modal-close" @onclick="CerrarModal">✕</button>
+            </div>
+            <div class="modal-body">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px;font-size:13px">
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">ORIGEN</div>
+                        <div style="font-weight:600">@_transferenciaVer.BodegaOrigenNombre</div>
+                        <div style="font-size:11px;color:var(--text-muted)">@sucOrig</div>
+                    </div>
+                    <div>
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted)">DESTINO</div>
+                        <div style="font-weight:600">@_transferenciaVer.BodegaDestinoNombre</div>
+                        <div style="font-size:11px;color:var(--text-muted)">@sucDest</div>
+                    </div>
+                    <div><span class="text-muted">Fecha:</span> @_transferenciaVer.FechaCreacion.ToString("dd/MM/yyyy HH:mm")</div>
+                    <div><span class="text-muted">Usuario:</span> @_transferenciaVer.UsuarioNombre</div>
+                    <div style="grid-column:1/-1"><span class="text-muted">Observación:</span> @_transferenciaVer.Observacion</div>
+                </div>
+                <table style="width:100%;border-collapse:collapse">
+                    <thead>
+                        <tr style="border-bottom:2px solid var(--border)">
+                            <th style="padding:6px;text-align:left;font-size:12px">Producto</th>
+                            <th style="padding:6px;text-align:right;font-size:12px">Cantidad</th>
+                            <th style="padding:6px;text-align:left;font-size:12px">Unidad</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _detalleVer)
+                        {
+                            <tr style="border-bottom:1px solid var(--border)">
+                                <td style="padding:6px;font-size:13px">
+                                    <span style="color:var(--text-muted);font-size:11px">@d.ProductoCodigo</span>
+                                    <br />@d.ProductoNombre
+                                </td>
+                                <td style="padding:6px;text-align:right;font-weight:700">@d.Cantidad.ToString("N2")</td>
+                                <td style="padding:6px;font-size:12px;color:var(--text-muted)">@d.UnidadAbreviatura</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CerrarModal">Cerrar</button>
+            </div>
+        </div>
+        </div>
+    }
+}
+
+@code {
+    // ── Estado de vistas ──────────────────────────────────────
+    private bool _vistaDetalle;
+
+    // ── Historial ─────────────────────────────────────────────
+    private List<Transferencia> _historial        = new();
+    private List<Transferencia> _historialFiltrado = new();
+    private bool   _cargando;
+    private string _error = "";
+
+    // ── Paginación ────────────────────────────────────────────
+    private int _pagina = 1;
+    private int _tamano = 25;
+    private IEnumerable<Transferencia> ListaPaginada =>
+        _historialFiltrado.Skip((_pagina - 1) * _tamano).Take(_tamano);
+
+    // ── Filtros historial ─────────────────────────────────────
+    private DateTime _filtroDesde      = DateTime.Today.AddMonths(-1);
+    private DateTime _filtroHasta      = DateTime.Today;
+    private int      _filtroSucursalId = 0;
+    private string   _filtroDocumento  = string.Empty;
+    private string   _filtroUsuario    = string.Empty;
+    private List<string> _usuarios     = new();
+
+    // ── Datos base ────────────────────────────────────────────
+    private List<Sucursal> _sucursales     = new();
+    private List<Bodega>   _bodegas        = new();
+    private List<Bodega>   _bodegasOrigen  = new();
+    private List<Bodega>   _bodegasDestino = new();
+
+    // ── Nueva transferencia ───────────────────────────────────
+    private int    _sucursalOrigenId;
+    private int    _sucursalDestinoId;
+    private int    _origenId;
+    private int    _destinoId;
+    private string _observacion = "";
+    private bool   _errObs, _errOrigen, _errDestino;
+    private string _busqueda = "";
+    private List<Producto>             _resultados = new();
+    private List<DetalleTransferencia> _detalle    = new();
+
+    // ── Modal ver detalle ─────────────────────────────────────
+    private Transferencia?             _transferenciaVer;
+    private List<DetalleTransferencia> _detalleVer = new();
+
+    // ─────────────────────────────────────────────────────────
+    protected override async Task OnInitializedAsync()
+    {
+        var ts = SucursalSvc.GetAllAsync();
+        var tb = BodegaSvc.GetAllAsync();
+        await Task.WhenAll(ts, tb, CargarHistorialAsync());
+
+        if (ts.Result.IsSuccess) _sucursales = ts.Result.Data!.Where(x => x.Activo).ToList();
+        if (tb.Result.IsSuccess)
+        {
+            _bodegas        = tb.Result.Data!;
+            _bodegasOrigen  = _bodegas;
+            _bodegasDestino = _bodegas;
+        }
+    }
+
+    private async Task CargarHistorialAsync()
+    {
+        _cargando = true;
+        var r = await TransferenciaSvc.GetAllAsync();
+        _cargando = false;
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error."; return; }
+        _historial = r.Data!;
+        _usuarios  = _historial.Select(t => t.UsuarioNombre).Distinct().OrderBy(x => x).ToList();
+        AplicarFiltros();
+    }
+
+    private void AplicarFiltros()
+    {
+        _historialFiltrado = _historial
+            .Where(t => t.FechaCreacion.Date >= _filtroDesde.Date && t.FechaCreacion.Date <= _filtroHasta.Date)
+            .Where(t => _filtroSucursalId == 0 ||
+                        SucursalIdDeBodega(t.BodegaOrigenId)  == _filtroSucursalId ||
+                        SucursalIdDeBodega(t.BodegaDestinoId) == _filtroSucursalId)
+            .Where(t => string.IsNullOrEmpty(_filtroDocumento) ||
+                        t.Numero.Contains(_filtroDocumento, StringComparison.OrdinalIgnoreCase))
+            .Where(t => string.IsNullOrEmpty(_filtroUsuario) || t.UsuarioNombre == _filtroUsuario)
+            .OrderByDescending(t => t.FechaCreacion)
+            .ToList();
+        _pagina = 1;
+    }
+
+    // ── Helpers sucursal ──────────────────────────────────────
+    private string SucursalDeBodega(int bodegaId)
+    {
+        var b = _bodegas.FirstOrDefault(x => x.Id == bodegaId);
+        return b?.SucursalNombre ?? "—";
+    }
+
+    private int? SucursalIdDeBodega(int bodegaId)
+        => _bodegas.FirstOrDefault(x => x.Id == bodegaId)?.SucursalId;
+
+    // ── Sucursal origen/destino ───────────────────────────────
+    private void OnSucursalOrigenChanged(ChangeEventArgs e)
+    {
+        _sucursalOrigenId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        _bodegasOrigen    = _sucursalOrigenId == 0
+            ? _bodegas
+            : _bodegas.Where(b => b.SucursalId == _sucursalOrigenId).ToList();
+
+        var suc = _sucursales.FirstOrDefault(s => s.Id == _sucursalOrigenId);
+        _origenId = suc?.BodegaPrincipalId ?? _bodegasOrigen.FirstOrDefault()?.Id ?? 0;
+    }
+
+    private void OnSucursalDestinoChanged(ChangeEventArgs e)
+    {
+        _sucursalDestinoId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        _bodegasDestino    = _sucursalDestinoId == 0
+            ? _bodegas
+            : _bodegas.Where(b => b.SucursalId == _sucursalDestinoId).ToList();
+
+        var suc = _sucursales.FirstOrDefault(s => s.Id == _sucursalDestinoId);
+        _destinoId = suc?.BodegaPrincipalId ?? _bodegasDestino.FirstOrDefault()?.Id ?? 0;
+    }
+
+    // ── Nueva transferencia ───────────────────────────────────
+    private void NuevaTransferencia()
+    {
+        _vistaDetalle = true;
+        _sucursalOrigenId = 0; _sucursalDestinoId = 0;
+        _bodegasOrigen = _bodegas; _bodegasDestino = _bodegas;
+        _origenId = 0; _destinoId = 0;
+        _observacion = ""; _errObs = false; _errOrigen = false; _errDestino = false;
+        _busqueda = ""; _resultados.Clear(); _detalle.Clear();
+        _error = "";
+
+        // Auto-seleccionar sucursal/bodega principal
+        var principal = _sucursales.FirstOrDefault(s => s.EsPrincipal) ?? _sucursales.FirstOrDefault();
+        if (principal != null)
+        {
+            _sucursalOrigenId = principal.Id;
+            _bodegasOrigen    = _bodegas.Where(b => b.SucursalId == principal.Id).ToList();
+            _origenId         = principal.BodegaPrincipalId ?? _bodegasOrigen.FirstOrDefault()?.Id ?? 0;
+        }
+    }
+
+    private void VolverLista()
+    {
+        _vistaDetalle = false;
+        _transferenciaVer = null;
+    }
+
+    // ── Búsqueda de producto ──────────────────────────────────
+    private async Task OnBuscarKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await BuscarProductoAsync();
+    }
+
+    private async Task BuscarProductoAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_busqueda)) return;
+        var r = await ProductoSvc.SearchAsync(_busqueda.Trim());
+        if (r.IsSuccess)
+            _resultados = r.Data!
+                .Where(p => !_detalle.Any(d => d.ProductoId == p.Id))
+                .ToList();
+    }
+
+    private void AgregarProducto(Producto p)
+    {
+        _detalle.Add(new DetalleTransferencia
+        {
+            ProductoId        = p.Id,
+            ProductoCodigo    = p.Codigo,
+            ProductoNombre    = p.Nombre,
+            UnidadAbreviatura = p.UnidadMedidaNombre,
+            StockActual       = p.StockActual,
+            Cantidad          = 1
+        });
+        _resultados.Clear();
+        _busqueda = "";
+    }
+
+    private void QuitarProducto(DetalleTransferencia d) => _detalle.Remove(d);
+
+    private void CambiarCantidad(DetalleTransferencia d, ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), out var v))
+            d.Cantidad = v;
+    }
+
+    // ── Ejecutar transferencia ────────────────────────────────
+    private async Task EjecutarAsync()
+    {
+        _error = ""; _errObs = false; _errOrigen = false; _errDestino = false;
+
+        if (_origenId  == 0) { _errOrigen = true; _error = "Seleccione la bodega de origen."; return; }
+        if (_destinoId == 0) { _errDestino = true; _error = "Seleccione la bodega de destino."; return; }
+        if (_origenId == _destinoId) { _error = "La bodega de origen y destino no pueden ser la misma."; return; }
+        if (string.IsNullOrWhiteSpace(_observacion)) { _errObs = true; _error = "La observación es obligatoria."; return; }
+
+        var t = new Transferencia
+        {
+            BodegaOrigenId  = _origenId,
+            BodegaDestinoId = _destinoId,
+            Observacion     = _observacion,
+            UsuarioId       = Session.UsuarioActual?.Id ?? 0,
+            Detalle         = _detalle
+        };
+
+        _cargando = true;
+        var r = await TransferenciaSvc.RegistrarAsync(t);
+        _cargando = false;
+
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error al registrar."; return; }
+
+        _vistaDetalle = false;
+        await CargarHistorialAsync();
+    }
+
+    // ── Ver detalle de transferencia existente ────────────────
+    private async Task VerDetalle(Transferencia t)
+    {
+        _transferenciaVer = t;
+        var r = await TransferenciaSvc.GetDetalleAsync(t.Id);
+        _detalleVer = r.IsSuccess ? r.Data! : new();
+    }
+
+    private void CerrarModal() => _transferenciaVer = null;
+}

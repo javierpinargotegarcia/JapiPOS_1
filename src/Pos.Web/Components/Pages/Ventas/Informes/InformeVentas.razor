@@ -1,0 +1,278 @@
+@page "/ventas/informes/dia"
+@inject FacturaService FacturaSvc
+@inject ExcelExportService ExcelSvc
+@inject Pos.Web.Core.SessionContext Session
+
+<PageTitle>Informe de Ventas</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">📊 Informe de Ventas</div>
+        <div class="page-subtitle">Ventas por cajero, período y forma de pago</div>
+    </div>
+    <button class="btn btn-secondary" @onclick="ExportarExcel" disabled="@(!_facturas.Any())">📥 Excel</button>
+</div>
+
+<div class="filters-bar">
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Cajero:</span>
+    <select class="form-control" style="width:170px" @bind="_cajeroFiltro">
+        <option value="">Todos</option>
+        @foreach (var u in _usuarios)
+        {
+            <option value="@u">@u</option>
+        }
+    </select>
+    <span class="filter-label">Forma Pago:</span>
+    <select class="form-control" style="width:140px" @bind="_pagoFiltro">
+        <option value="">Todas</option>
+        <option value="EFECTIVO">Efectivo</option>
+        <option value="TARJETA">Tarjeta</option>
+        <option value="TRANSFERENCIA">Transferencia</option>
+    </select>
+    <span class="filter-label">Estado:</span>
+    <select class="form-control" style="width:130px" @bind="_estadoFiltro">
+        <option value="EMITIDA">Emitida</option>
+        <option value="">Todos</option>
+        <option value="ANULADA">Anulada</option>
+    </select>
+    <button class="btn btn-primary btn-sm" @onclick="Consultar">🔍 Consultar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@if (_cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+
+@if (_facturas.Any())
+{
+    var totalVentas   = _facturas.Sum(f => f.Total);
+    var totalDesc     = _facturas.Sum(f => f.TotalDescuento);
+    var totalImpuesto = _facturas.Sum(f => f.TotalImpuesto);
+    var promedio      = _facturas.Count > 0 ? totalVentas / _facturas.Count : 0m;
+
+    var porCajero = _facturas
+        .GroupBy(f => f.UsuarioNombre)
+        .Select(g => (Cajero: g.Key, Total: g.Sum(f => f.Total), Cantidad: g.Count()))
+        .OrderByDescending(x => x.Total).ToList();
+
+    var maxCajero = porCajero.Any() ? porCajero.Max(x => x.Total) : 1m;
+
+    var porDia = _facturas
+        .GroupBy(f => f.FechaEmision.Date)
+        .Select(g => (Dia: g.Key, Total: g.Sum(f => f.Total)))
+        .OrderBy(x => x.Dia).ToList();
+
+    var maxDia = porDia.Any() ? porDia.Max(x => x.Total) : 1m;
+
+    var porPago = _facturas
+        .GroupBy(f => f.FormaPago)
+        .Select(g => (Pago: g.Key, Total: g.Sum(f => f.Total), Pct: _facturas.Count > 0 ? (double)g.Count() / _facturas.Count * 100 : 0))
+        .OrderByDescending(x => x.Total).ToList();
+
+    <!-- KPIs -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px">
+        <div style="background:linear-gradient(135deg,#004d3d,#00C9A7);border-radius:10px;padding:16px 18px;color:#fff">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;opacity:.8;margin-bottom:4px">💰 Total Ventas</div>
+            <div style="font-size:24px;font-weight:800">$@totalVentas.ToString("N2")</div>
+            <div style="font-size:11px;opacity:.7;margin-top:2px">@_facturas.Count factura(s)</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--primary);margin-bottom:4px">📈 Promedio / Factura</div>
+            <div style="font-size:22px;font-weight:800;color:var(--primary)">$@promedio.ToString("N2")</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--orange);margin-bottom:4px">🏷 Descuentos</div>
+            <div style="font-size:22px;font-weight:800;color:var(--orange)">$@totalDesc.ToString("N2")</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--secondary);margin-bottom:4px">🧾 IVA Cobrado</div>
+            <div style="font-size:22px;font-weight:800">$@totalImpuesto.ToString("N2")</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--success);margin-bottom:4px">👥 Cajeros</div>
+            <div style="font-size:32px;font-weight:800;color:var(--success)">@porCajero.Count</div>
+        </div>
+    </div>
+
+    <!-- Gráficos -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+
+        <!-- Ventas por cajero -->
+        <div class="card" style="padding:0;overflow:hidden">
+            <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px">
+                👤 Ventas por Cajero
+            </div>
+            <div style="padding:12px 16px">
+                @foreach (var c in porCajero)
+                {
+                    var pct = maxCajero > 0 ? (double)(c.Total / maxCajero * 100) : 0;
+                    <div style="margin-bottom:10px">
+                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+                            <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px">@c.Cajero</span>
+                            <span style="color:var(--primary);font-weight:700">$@c.Total.ToString("N2") <span style="color:var(--text-muted);font-weight:400">(@c.Cantidad fac.)</span></span>
+                        </div>
+                        <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden">
+                            <div style="width:@(pct.ToString("F1"))%;height:100%;background:var(--primary);border-radius:4px;transition:width .4s"></div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Ventas por día + forma de pago -->
+        <div style="display:flex;flex-direction:column;gap:16px">
+            <!-- Por día -->
+            <div class="card" style="padding:16px">
+                <div style="font-weight:700;font-size:13px;margin-bottom:10px">📅 Ventas por Día</div>
+                <div style="display:flex;align-items:flex-end;gap:4px;height:70px">
+                    @foreach (var d in porDia)
+                    {
+                        var h = maxDia > 0 ? (double)(d.Total / maxDia * 100) : 0;
+                        <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px" title="$@d.Total.ToString("N2")">
+                            <div style="width:100%;background:@(d.Dia == DateTime.Today ? "var(--primary)" : "var(--border)");
+                                        border-radius:3px 3px 0 0;height:@(Math.Max(h,4).ToString("F1"))%;min-height:4px">
+                            </div>
+                            <div style="font-size:9px;color:var(--text-muted);text-align:center">@d.Dia.ToString("dd/MM")</div>
+                        </div>
+                    }
+                </div>
+            </div>
+            <!-- Por forma de pago -->
+            <div class="card" style="padding:16px;flex:1">
+                <div style="font-weight:700;font-size:13px;margin-bottom:10px">💳 Por Forma de Pago</div>
+                @foreach (var p in porPago)
+                {
+                    var color = p.Pago == "EFECTIVO" ? "var(--success)" : p.Pago == "TARJETA" ? "var(--primary)" : "var(--orange)";
+                    <div style="margin-bottom:8px">
+                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px">
+                            <span style="font-weight:600">@p.Pago</span>
+                            <span style="font-weight:700">$@p.Total.ToString("N2") <span style="color:var(--text-muted);font-weight:400">(@p.Pct.ToString("N0")%)</span></span>
+                        </div>
+                        <div style="background:var(--bg);border-radius:4px;height:6px;overflow:hidden">
+                            <div style="width:@(p.Pct.ToString("F1"))%;height:100%;background:@color;border-radius:4px"></div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Detalle -->
+    <div class="card" style="padding:0;overflow:hidden">
+        <div style="padding:10px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px">
+            🧾 Detalle de Facturas (@_facturas.Count)
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>N° Factura</th>
+                        <th>Fecha</th>
+                        <th>Cliente</th>
+                        <th>Cajero</th>
+                        <th>Forma Pago</th>
+                        <th>Estado</th>
+                        <th style="text-align:right">Descuento</th>
+                        <th style="text-align:right">Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var f in _facturas.OrderByDescending(f => f.FechaEmision))
+                    {
+                        <tr>
+                            <td style="font-weight:600;color:var(--primary)">@f.NumeroFactura</td>
+                            <td style="font-size:12px">@f.FechaEmision.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td style="font-size:12px">@f.ClienteNombre</td>
+                            <td style="font-size:12px;color:var(--text-muted)">@f.UsuarioNombre</td>
+                            <td style="font-size:12px"><span class="badge @BadgePago(f.FormaPago)">@f.FormaPago</span></td>
+                            <td><span class="badge @(f.Estado == "EMITIDA" ? "badge-success" : "badge-danger")">@f.Estado</span></td>
+                            <td style="text-align:right;color:var(--text-muted);font-size:12px">$@f.TotalDescuento.ToString("N2")</td>
+                            <td style="text-align:right;font-weight:700">$@f.Total.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="font-weight:700;background:var(--surface-2);border-top:2px solid var(--border)">
+                        <td colspan="6">TOTAL (@_facturas.Count facturas)</td>
+                        <td style="text-align:right">$@totalDesc.ToString("N2")</td>
+                        <td style="text-align:right">$@totalVentas.ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+else if (!_cargando)
+{
+    <div class="card" style="padding:48px;text-align:center;color:var(--text-muted)">
+        <div style="font-size:40px;margin-bottom:12px">📊</div>
+        Seleccione un período y presione <strong>Consultar</strong>.
+    </div>
+}
+
+@code {
+    private DateTime _desde        = DateTime.Today.AddMonths(-1);
+    private DateTime _hasta        = DateTime.Today;
+    private string   _cajeroFiltro = "";
+    private string   _pagoFiltro   = "";
+    private string   _estadoFiltro = "EMITIDA";
+    private bool     _cargando;
+    private string   _error        = string.Empty;
+
+    private List<Factura> _facturas = new();
+    private List<string>  _usuarios = new();
+
+    private async Task Consultar()
+    {
+        _cargando = true; _error = string.Empty; StateHasChanged();
+
+        var r = await FacturaSvc.GetAllAsync(_desde, _hasta);
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error."; _cargando = false; return; }
+
+        var todas = r.Data!;
+        _usuarios = todas.Select(f => f.UsuarioNombre).Distinct().OrderBy(x => x).ToList();
+
+        _facturas = todas
+            .Where(f => string.IsNullOrEmpty(_estadoFiltro) || f.Estado == _estadoFiltro)
+            .Where(f => string.IsNullOrEmpty(_cajeroFiltro) || f.UsuarioNombre == _cajeroFiltro)
+            .Where(f => string.IsNullOrEmpty(_pagoFiltro)   || f.FormaPago == _pagoFiltro)
+            .ToList();
+
+        _cargando = false;
+    }
+
+    private async Task ExportarExcel()
+    {
+        await ExcelSvc.ExportarAsync($"ventas_{DateTime.Today:yyyyMMdd}.xlsx",
+            "Ventas", _facturas.OrderByDescending(f => f.FechaEmision),
+            new ExcelColumna<Factura>[]
+            {
+                new("N° Factura",  f => f.NumeroFactura),
+                new("Fecha",       f => f.FechaEmision, "dd/MM/yyyy HH:mm"),
+                new("Cliente",     f => f.ClienteNombre),
+                new("Cajero",      f => f.UsuarioNombre),
+                new("Forma Pago",  f => f.FormaPago),
+                new("Estado",      f => f.Estado),
+                new("Descuento",   f => f.TotalDescuento, "#,##0.00"),
+                new("IVA",         f => f.TotalImpuesto,  "#,##0.00"),
+                new("Total",       f => f.Total,          "#,##0.00"),
+            });
+    }
+
+    private static string BadgePago(string pago) => pago switch
+    {
+        "EFECTIVO"      => "badge-success",
+        "TARJETA"       => "badge-primary",
+        "TRANSFERENCIA" => "badge-warning",
+        _               => "badge-secondary"
+    };
+}

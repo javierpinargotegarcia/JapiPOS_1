@@ -1,0 +1,93 @@
+@using Microsoft.JSInterop
+@inherits LayoutComponentBase
+@implements IAsyncDisposable
+@inject SessionContext Session
+@inject SessionStorageService SessionStorage
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@if (!_layoutReady)
+{
+    <div style="display:flex;align-items:center;justify-content:center;height:100dvh;background:var(--bg);color:var(--text-muted);font-size:14px">
+        Cargando...
+    </div>
+}
+else if (!Session.IsAuthenticated)
+{
+    <div style="display:none">@RedirectToLogin()</div>
+}
+else
+{
+    @Body
+}
+
+@code {
+    private bool _layoutReady;
+    private bool _watchRegistrado;
+    private DotNetObjectReference<MobilePOSLayout>? _dotNetRef;
+
+    protected override void OnInitialized()
+    {
+        _layoutReady = Session.IsAuthenticated;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !Session.IsAuthenticated)
+        {
+            var restaurada = await SessionStorage.RestaurarAsync(Session);
+            _layoutReady = true;
+
+            if (restaurada)
+            {
+                StateHasChanged();
+                return;
+            }
+
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        if (!_layoutReady)
+        {
+            _layoutReady = true;
+            StateHasChanged();
+            return;
+        }
+
+        if (Session.IsAuthenticated && !_watchRegistrado)
+        {
+            try
+            {
+                _dotNetRef = DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("sessionStore.watchLogout", _dotNetRef);
+                _watchRegistrado = true;
+            }
+            catch { }
+        }
+    }
+
+    [JSInvokable]
+    public Task OnRemoteLogout()
+    {
+        Session.CerrarSesion();
+        Nav.NavigateTo("/login", true);
+        return Task.CompletedTask;
+    }
+
+    private string RedirectToLogin()
+    {
+        Nav.NavigateTo("/login");
+        return string.Empty;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_watchRegistrado && _dotNetRef != null)
+        {
+            try { await JS.InvokeVoidAsync("sessionStore.unwatchLogout", _dotNetRef); }
+            catch { }
+        }
+        _dotNetRef?.Dispose();
+    }
+}

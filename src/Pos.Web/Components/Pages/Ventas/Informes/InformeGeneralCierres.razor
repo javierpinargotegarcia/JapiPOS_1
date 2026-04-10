@@ -1,0 +1,274 @@
+@page "/ventas/informes/cierres-general"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@using Pos.Web.Core
+@inject SesionCajaService CajaSvc
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Informe General de Cierres</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">📊 Informe General de Cierres</div>
+        <div class="page-subtitle">Resumen histórico por período, usuario y terminal</div>
+    </div>
+    <div style="display:flex;gap:8px">
+        <button class="btn btn-secondary" @onclick="ExportarExcel" disabled="@(!_sesiones.Any())">📥 Excel</button>
+        <button class="btn btn-primary" @onclick="Cargar" disabled="@_cargando">
+            @(_cargando ? "Consultando…" : "🔍 Consultar")
+        </button>
+    </div>
+</div>
+
+<!-- Filtros -->
+<div class="filters-bar">
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+
+    <span class="filter-label">Período:</span>
+    <select class="form-control" style="width:160px" @onchange="OnPeriodoRapido">
+        <option value="">Personalizado</option>
+        <option value="mes">Este mes</option>
+        <option value="trimestre">Últimos 3 meses</option>
+        <option value="semestre">Últimos 6 meses</option>
+        <option value="ano">Último año</option>
+    </select>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@{
+    var totalGeneral    = _sesiones.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+    var totalEfectivo   = _sesiones.Sum(s => s.TotalEfectivo);
+    var totalTarjeta    = _sesiones.Sum(s => s.TotalTarjeta);
+    var totalTransfer   = _sesiones.Sum(s => s.TotalTransferencia);
+    var totalDiferencia = _sesiones.Sum(s => s.Diferencia);
+}
+@if (_sesiones.Any())
+{
+    <!-- KPIs globales -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin:12px 0">
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Cierres</div>
+            <div style="font-size:28px;font-weight:700">@_sesiones.Count</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Total Ventas</div>
+            <div style="font-size:20px;font-weight:700;color:var(--success)">$@totalGeneral.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Efectivo</div>
+            <div style="font-size:18px;font-weight:700">$@totalEfectivo.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Tarjeta</div>
+            <div style="font-size:18px;font-weight:700">$@totalTarjeta.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Transferencia</div>
+            <div style="font-size:18px;font-weight:700">$@totalTransfer.ToString("N2")</div>
+        </div>
+        <div class="card" style="padding:14px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Dif. Neta</div>
+            <div style="font-size:18px;font-weight:700;color:@(totalDiferencia < 0 ? "var(--danger)" : totalDiferencia == 0 ? "var(--success)" : "var(--warning)")">
+                @(totalDiferencia >= 0 ? "+" : "")$@totalDiferencia.ToString("N2")
+            </div>
+        </div>
+    </div>
+
+    <!-- Por mes -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+        <div class="card" style="padding:0">
+            <div class="card-header"><strong>Resumen por Mes</strong></div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mes</th>
+                        <th style="text-align:right">Cierres</th>
+                        <th style="text-align:right">Total Ventas</th>
+                        <th style="text-align:right">Diferencia</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in _sesiones
+                        .GroupBy(s => new { s.FechaApertura.Year, s.FechaApertura.Month })
+                        .OrderByDescending(g => g.Key.Year).ThenByDescending(g => g.Key.Month))
+                    {
+                        var totalMes = g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+                        var difMes   = g.Sum(s => s.Diferencia);
+                        var etiqueta = new DateTime(g.Key.Year, g.Key.Month, 1).ToString("MMM yyyy");
+                        <tr>
+                            <td style="font-weight:600">@etiqueta</td>
+                            <td style="text-align:right;color:var(--text-muted)">@g.Count()</td>
+                            <td style="text-align:right;color:var(--success);font-weight:600">$@totalMes.ToString("N2")</td>
+                            <td style="text-align:right;font-weight:600;color:@(difMes<0?"var(--danger)":difMes==0?"var(--text-muted)":"var(--warning)")">
+                                @(difMes>=0?"+":"")$@difMes.ToString("N2")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="font-weight:700;border-top:2px solid var(--border)">
+                        <td>TOTAL</td>
+                        <td style="text-align:right">@_sesiones.Count</td>
+                        <td style="text-align:right;color:var(--success)">$@totalGeneral.ToString("N2")</td>
+                        <td style="text-align:right;color:@(totalDiferencia<0?"var(--danger)":"var(--text-muted)")">
+                            @(totalDiferencia>=0?"+":"")$@totalDiferencia.ToString("N2")
+                        </td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <!-- Por usuario -->
+        <div class="card" style="padding:0">
+            <div class="card-header"><strong>Por Usuario</strong></div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Usuario</th>
+                        <th style="text-align:right">Cierres</th>
+                        <th style="text-align:right">Total Ventas</th>
+                        <th style="text-align:right">Promedio/cierre</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in _sesiones
+                        .GroupBy(s => s.UsuarioNombre)
+                        .OrderByDescending(g => g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia)))
+                    {
+                        var totalU = g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+                        var prom   = totalU / g.Count();
+                        <tr>
+                            <td style="font-weight:600">@g.Key</td>
+                            <td style="text-align:right;color:var(--text-muted)">@g.Count()</td>
+                            <td style="text-align:right;color:var(--success);font-weight:600">$@totalU.ToString("N2")</td>
+                            <td style="text-align:right">$@prom.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Por terminal / sucursal -->
+    <div class="card" style="padding:0;margin-bottom:16px">
+        <div class="card-header"><strong>Por Terminal / Sucursal</strong></div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Terminal / Bodega</th>
+                        <th>Sucursal</th>
+                        <th style="text-align:right">Cierres</th>
+                        <th style="text-align:right">Efectivo</th>
+                        <th style="text-align:right">Tarjeta</th>
+                        <th style="text-align:right">Transfer.</th>
+                        <th style="text-align:right">Total</th>
+                        <th style="text-align:right">Diferencia</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in _sesiones
+                        .GroupBy(s => new
+                        {
+                            Terminal  = string.IsNullOrEmpty(s.TerminalNombre) ? (s.BodegaNombre ?? "—") : s.TerminalNombre,
+                            Sucursal  = s.SucursalNombre ?? "—"
+                        })
+                        .OrderByDescending(g => g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia)))
+                    {
+                        var totalT = g.Sum(s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia);
+                        var difT   = g.Sum(s => s.Diferencia);
+                        <tr>
+                            <td style="font-weight:600">@g.Key.Terminal</td>
+                            <td class="text-muted" style="font-size:12px">@g.Key.Sucursal</td>
+                            <td style="text-align:right;color:var(--text-muted)">@g.Count()</td>
+                            <td style="text-align:right">$@g.Sum(s=>s.TotalEfectivo).ToString("N2")</td>
+                            <td style="text-align:right">$@g.Sum(s=>s.TotalTarjeta).ToString("N2")</td>
+                            <td style="text-align:right">$@g.Sum(s=>s.TotalTransferencia).ToString("N2")</td>
+                            <td style="text-align:right;font-weight:700;color:var(--success)">$@totalT.ToString("N2")</td>
+                            <td style="text-align:right;font-weight:600;color:@(difT<0?"var(--danger)":difT==0?"var(--text-muted)":"var(--warning)")">
+                                @(difT>=0?"+":"")$@difT.ToString("N2")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else if (!_cargando)
+{
+    <div class="card" style="padding:48px;text-align:center;color:var(--text-muted)">
+        Seleccione un período y presione Consultar.
+    </div>
+}
+
+@if (_cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+
+@code {
+    private List<SesionCaja> _sesiones = new();
+    private DateTime _desde  = DateTime.Today.AddMonths(-3);
+    private DateTime _hasta  = DateTime.Today;
+    private bool     _cargando;
+    private string   _error  = string.Empty;
+
+    private async Task Cargar()
+    {
+        _cargando = true;
+        _error    = string.Empty;
+        StateHasChanged();
+
+        var r = await CajaSvc.GetHistorialAsync(_desde, _hasta);
+        _cargando = false;
+
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error al cargar."; return; }
+        _sesiones = r.Data!.Where(s => s.Estado == "CERRADA").OrderByDescending(s => s.FechaApertura).ToList();
+    }
+
+    private void OnPeriodoRapido(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString() ?? "";
+        _hasta = DateTime.Today;
+        _desde = v switch
+        {
+            "mes"       => new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1),
+            "trimestre" => DateTime.Today.AddMonths(-3),
+            "semestre"  => DateTime.Today.AddMonths(-6),
+            "ano"       => DateTime.Today.AddYears(-1),
+            _           => _desde
+        };
+    }
+
+    private async Task ExportarExcel()
+    {
+        var fecha = DateTime.Today.ToString("yyyyMMdd");
+        await ExcelSvc.ExportarAsync(
+            $"cierres_general_{fecha}.xlsx",
+            "Cierres de Caja",
+            _sesiones,
+            new ExcelColumna<SesionCaja>[]
+            {
+                new("Apertura",    s => s.FechaApertura,                                          "dd/MM/yyyy HH:mm"),
+                new("Cierre",      s => (object?)(s.FechaCierre?.ToString("dd/MM/yyyy HH:mm") ?? "—")),
+                new("Usuario",     s => s.UsuarioNombre),
+                new("Terminal",    s => string.IsNullOrEmpty(s.TerminalNombre) ? s.BodegaNombre : s.TerminalNombre),
+                new("Sucursal",    s => s.SucursalNombre ?? "—"),
+                new("Apertura $",  s => s.MontoApertura,      "#,##0.00"),
+                new("Efectivo",    s => s.TotalEfectivo,      "#,##0.00"),
+                new("Tarjeta",     s => s.TotalTarjeta,       "#,##0.00"),
+                new("Transfer.",   s => s.TotalTransferencia, "#,##0.00"),
+                new("Total",       s => s.TotalEfectivo + s.TotalTarjeta + s.TotalTransferencia, "#,##0.00"),
+                new("Declarado",   s => s.MontoDeclarado,     "#,##0.00"),
+                new("Diferencia",  s => s.Diferencia,         "#,##0.00"),
+            });
+    }
+}

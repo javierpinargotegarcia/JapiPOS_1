@@ -1,0 +1,580 @@
+@page "/contabilidad/config-global"
+@inject IConfigContableRepository Repo
+@inject IPlanCuentasRepository    PlanRepo
+@inject SessionContext             Session
+
+<PageTitle>Configuración Contable — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">🏦 Configuración Contable — Ecuador</div>
+        <div class="page-subtitle">Parámetros fiscales, ejercicio, períodos, tasas de IVA y cuentas predeterminadas</div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")" style="margin-bottom:16px">@_msg</div>
+}
+
+<!-- ── Pestañas ──────────────────────────────────────────────── -->
+<div style="display:flex;gap:4px;margin-bottom:20px;border-bottom:2px solid #1A2F50;padding-bottom:0">
+    @foreach (var tab in _tabs)
+    {
+        var activa = _tabActiva == tab.Key;
+        <button @onclick="() => _tabActiva = tab.Key"
+                style="padding:8px 18px;border:none;border-radius:6px 6px 0 0;cursor:pointer;font-weight:@(activa?"700":"400");font-size:13px;
+                       background:@(activa?"#00C9A7":"#111F35");color:@(activa?"#0D1B2A":"#6B8AAB");
+                       border-bottom:@(activa?"3px solid #00C9A7":"3px solid transparent")">
+            @tab.Value
+        </button>
+    }
+</div>
+
+<!-- ════════════════════════════════════════════════════════════
+     TAB 1 — CONFIGURAIÓN SRI
+     ════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "sri" && _cfg != null)
+{
+    <div class="card" style="max-width:720px">
+        <div style="font-weight:700;font-size:15px;margin-bottom:18px;color:#00C9A7">🇪🇨 Datos del Contribuyente — SRI</div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">RUC *</label>
+                <input class="form-control" @bind="_cfg.RUC" maxlength="13" placeholder="1791234567001" />
+                <small style="color:#6B8AAB;font-size:11px">10 dígitos (cédula) o 13 (RUC)</small>
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Razón Social *</label>
+                <input class="form-control" @bind="_cfg.RazonSocial" maxlength="200" />
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Nombre Comercial</label>
+                <input class="form-control" @bind="_cfg.NombreComercial" maxlength="200" />
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Régimen Tributario *</label>
+                <select class="form-select" @bind="_cfg.Regimen">
+                    <option value="GENERAL">Régimen General</option>
+                    <option value="RIMPE_EMPRENDEDOR">RIMPE — Emprendedor</option>
+                    <option value="RIMPE_POPULAR">RIMPE — Negocio Popular</option>
+                </select>
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Tipo Contribuyente *</label>
+                <select class="form-select" @bind="_cfg.TipoContribuyente">
+                    <option value="PERSONA_NATURAL">Persona Natural</option>
+                    <option value="SOCIEDAD">Sociedad / Empresa</option>
+                </select>
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Ejercicio Fiscal Activo *</label>
+                <select class="form-select" @bind="_cfg.EjercicioActivo">
+                    @foreach (var e in _ejercicios)
+                    {
+                        <option value="@e.Anio">@e.Descripcion</option>
+                    }
+                </select>
+            </div>
+        </div>
+
+        <div style="display:flex;gap:24px;margin-top:14px">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;color:#E2EEFF">
+                <input type="checkbox" @bind="_cfg.ObligadoContabilidad" /> Obligado a llevar contabilidad
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;color:#E2EEFF">
+                <input type="checkbox" @bind="_cfg.AgenteRetencion" @bind:after="StateHasChanged" /> Agente de Retención
+            </label>
+        </div>
+
+        @if (_cfg.AgenteRetencion)
+        {
+            <div style="margin-top:10px;max-width:320px">
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">N° Resolución Agente Retención</label>
+                <input class="form-control" @bind="_cfg.NumeroResolAgente" placeholder="Ej: NAC-DNCRASC20-00000001" />
+            </div>
+        }
+
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:14px">
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Moneda</label>
+                <input class="form-control" value="USD — Dólar Americano" disabled />
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Decimales en Precio</label>
+                <select class="form-select" @bind="_cfg.DecimalesPrecio">
+                    <option value="2">2</option>
+                    <option value="4">4</option>
+                    <option value="6">6</option>
+                </select>
+            </div>
+            <div>
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Decimales en Total</label>
+                <select class="form-select" @bind="_cfg.DecimalesTotal">
+                    <option value="2">2</option>
+                    <option value="4">4</option>
+                </select>
+            </div>
+        </div>
+
+        <div style="margin-top:18px">
+            <button class="btn btn-primary" @onclick="GuardarConfigAsync" disabled="@_guardando">
+                @(_guardando ? "⏳ Guardando..." : "💾 Guardar Configuración")
+            </button>
+        </div>
+    </div>
+}
+
+<!-- ════════════════════════════════════════════════════════════
+     TAB 2 — TASAS DE IVA
+     ════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "iva")
+{
+    <div class="card" style="max-width:840px">
+        <div style="font-weight:700;font-size:15px;margin-bottom:18px;color:#00C9A7">📊 Tasas de IVA Vigentes — Ecuador</div>
+
+        <table style="width:100%;border-collapse:collapse">
+            <thead>
+                <tr style="background:#0D1B2A;color:#E2EEFF">
+                    <th style="padding:10px 12px;text-align:left;font-size:12px">Código</th>
+                    <th style="padding:10px 12px;text-align:left;font-size:12px">Descripción</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">%</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Cód. SRI</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Predeterminado</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Activo</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Vigencia</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Acción</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var t in _tasasIva)
+                {
+                    var editIva = _editIvaId == t.Id;
+                    <tr style="border-bottom:1px solid #1A2F50;background:@(editIva?"#1A2F50":"#111F35")">
+                        <td style="padding:10px 12px;font-family:monospace;color:#E2EEFF;font-weight:600">@t.Codigo</td>
+                        <td style="padding:10px 12px;color:#E2EEFF">
+                            @if (editIva) { <input class="form-control form-control-sm" @bind="t.Descripcion" style="width:220px" /> }
+                            else { @t.Descripcion }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center;color:#E2EEFF">
+                            @if (editIva) { <input type="number" class="form-control form-control-sm" @bind="t.Porcentaje" style="width:70px" step="0.01" min="0" max="100" /> }
+                            else { <strong>@t.Porcentaje%</strong> }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center;color:#E2EEFF">
+                            @if (editIva) { <input class="form-control form-control-sm" @bind="t.CodigoSRI" style="width:50px" maxlength="5" /> }
+                            else { @t.CodigoSRI }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editIva)
+                            { <input type="checkbox" @bind="t.Predeterminado" /> }
+                            else if (t.Predeterminado)
+                            { <span style="color:#00C9A7;font-weight:700">★ Sí</span> }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editIva)
+                            { <input type="checkbox" @bind="t.Activo" /> }
+                            else if (t.Activo)
+                            { <span style="color:#00C9A7">✓</span> }
+                            else
+                            { <span style="color:#f87171">✗</span> }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center;font-size:12px;color:#E2EEFF">
+                            @if (editIva) { <input type="date" class="form-control form-control-sm" @bind="t.FechaVigencia" /> }
+                            else { @t.FechaVigencia.ToString("dd/MM/yyyy") }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editIva)
+                            {
+                                <div style="display:flex;gap:4px;justify-content:center">
+                                    <button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 10px"
+                                            @onclick="() => GuardarIvaAsync(t)">✓ Guardar</button>
+                                    <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px"
+                                            @onclick="() => _editIvaId = null">✗</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px"
+                                        @onclick="() => _editIvaId = t.Id">✏ Editar</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <div style="margin-top:12px;font-size:11px;color:#6B8AAB">
+            💡 <strong>Ref. SRI Ecuador:</strong> 2=Tarifa 0%, 4=Tarifa 15%, 5=Tarifa 5%, 6=No objeto de IVA, 7=Exento de IVA.
+            Solo puede haber una tasa <strong>predeterminada</strong> (la que aplica por defecto en el POS).
+        </div>
+    </div>
+}
+
+<!-- ════════════════════════════════════════════════════════════
+     TAB 3 — EJERCICIOS Y PERÍODOS
+     ════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "periodos")
+{
+    <div style="display:grid;grid-template-columns:300px 1fr;gap:20px;align-items:start">
+
+        <!-- ── Ejercicios ── -->
+        <div class="card">
+            <div style="font-weight:700;font-size:14px;margin-bottom:14px;color:#00C9A7">📅 Ejercicios Fiscales</div>
+            @foreach (var e in _ejercicios)
+            {
+                var sel = _ejercicioSel == e.Anio;
+                <div @onclick="() => SeleccionarEjercicio(e.Anio)"
+                     style="padding:10px 12px;border-radius:6px;cursor:pointer;margin-bottom:6px;
+                            background:@(sel?"#1A3060":"#0D1B2A");border:1px solid @(sel?"#60a5fa":"#1A2F50")">
+                    <div style="font-weight:600;font-size:13px;color:#E2EEFF">@e.Descripcion</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+                        <span style="font-size:11px;color:@(e.EstaAbierto?"#00C9A7":"#f87171");font-weight:600">
+                            @(e.EstaAbierto ? "● Abierto" : "● Cerrado")
+                        </span>
+                        @if (e.EstaAbierto)
+                        {
+                            <button class="btn btn-sm" style="font-size:10px;padding:2px 8px;background:#3A1212;color:#f87171;border:1px solid #7f1d1d"
+                                    @onclick:stopPropagation
+                                    @onclick="() => CerrarEjercicioAsync(e.Anio)">
+                                🔒 Cerrar
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+            <div style="margin-top:12px">
+                <label style="font-size:12px;font-weight:600;color:#6B8AAB">Nuevo ejercicio (año)</label>
+                <div style="display:flex;gap:6px;margin-top:4px">
+                    <input type="number" class="form-control form-control-sm" @bind="_nuevoAnio"
+                           min="2020" max="2099" style="width:90px" />
+                    <button class="btn btn-primary btn-sm" style="font-size:12px" @onclick="CrearEjercicioAsync">
+                        + Crear
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Períodos del ejercicio seleccionado ── -->
+        <div class="card">
+            <div style="font-weight:700;font-size:14px;margin-bottom:14px;color:#00C9A7">
+                📆 Períodos — @_ejercicioSel
+            </div>
+            @if (_periodos.Count == 0)
+            {
+                <div style="color:#6B8AAB;font-size:13px;text-align:center;padding:20px">
+                    Selecciona un ejercicio para ver sus períodos.
+                </div>
+            }
+            else
+            {
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
+                    @foreach (var p in _periodos)
+                    {
+                        var abierto = p.EstaAbierto;
+                        <div style="padding:12px;border-radius:8px;border:1px solid @(abierto?"#065f46":"#7f1d1d");
+                                    background:@(abierto?"#0A2A1A":"#2A0A0A");text-align:center">
+                            <div style="font-weight:700;font-size:13px;color:#E2EEFF">@p.Descripcion</div>
+                            <div style="font-size:11px;font-weight:600;color:@(abierto?"#00C9A7":"#f87171");margin:4px 0">
+                                @(abierto ? "● Abierto" : "● Cerrado")
+                            </div>
+                            @if (abierto)
+                            {
+                                <button style="font-size:10px;padding:3px 10px;background:#3A1212;color:#f87171;border:1px solid #7f1d1d;border-radius:4px;cursor:pointer"
+                                        @onclick="() => CerrarPeriodoAsync(p.Anio, p.Mes)">
+                                    🔒 Cerrar
+                                </button>
+                            }
+                            else
+                            {
+                                <div style="font-size:10px;color:#6B8AAB">
+                                    @(p.FechaCierre?.ToString("dd/MM/yy"))
+                                </div>
+                                <button style="font-size:10px;padding:3px 8px;background:#1A3060;color:#60a5fa;border:1px solid #1e4a8a;border-radius:4px;cursor:pointer;margin-top:4px"
+                                        @onclick="() => ReabrirPeriodoAsync(p.Anio, p.Mes)">
+                                    🔓 Reabrir
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+    </div>
+}
+
+<!-- ════════════════════════════════════════════════════════════
+     TAB 4 — CUENTAS PREDETERMINADAS
+     ════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "cuentas")
+{
+    <div class="card">
+        <div style="font-weight:700;font-size:15px;margin-bottom:18px;color:#00C9A7">🗂 Cuentas Contables Predeterminadas</div>
+
+        <table style="width:100%;border-collapse:collapse">
+            <thead>
+                <tr style="background:#0D1B2A;color:#E2EEFF">
+                    <th style="padding:10px 12px;text-align:left;font-size:12px">Parámetro</th>
+                    <th style="padding:10px 12px;text-align:left;font-size:12px">Descripción</th>
+                    <th style="padding:10px 12px;text-align:left;font-size:12px;min-width:280px">Cuenta Contable</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Acción</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var cp in _cuentasPred)
+                {
+                    var editCp = _editCpId == cp.Id;
+                    <tr style="border-bottom:1px solid #1A2F50;background:@(editCp?"#1A2F50":"#111F35")">
+                        <td style="padding:10px 12px;font-family:monospace;font-size:12px;color:#60a5fa;font-weight:600">@cp.Clave</td>
+                        <td style="padding:10px 12px;font-size:13px;color:#E2EEFF">@cp.Descripcion</td>
+                        <td style="padding:10px 12px">
+                            @if (editCp)
+                            {
+                                <select class="form-select form-select-sm" @bind="_cuentaSelId">
+                                    <option value="0">— Sin asignar —</option>
+                                    @foreach (var c in _cuentas)
+                                    {
+                                        <option value="@c.Id">[@c.Codigo] @c.Nombre</option>
+                                    }
+                                </select>
+                            }
+                            else if (cp.CuentaId != null)
+                            {
+                                <span style="font-family:monospace;font-size:12px;color:#E2EEFF">
+                                    [@cp.CuentaCodigo] @cp.CuentaNombre
+                                </span>
+                            }
+                            else
+                            {
+                                <span style="color:#6B8AAB;font-size:12px;font-style:italic">Sin asignar</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editCp)
+                            {
+                                <div style="display:flex;gap:4px;justify-content:center">
+                                    <button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 10px"
+                                            @onclick="() => GuardarCuentaPredAsync(cp)">✓ Guardar</button>
+                                    <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px"
+                                            @onclick="() => _editCpId = null">✗</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px"
+                                        @onclick="() => AbrirEditCuenta(cp)">✏ Asignar</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div style="margin-top:12px;font-size:11px;color:#6B8AAB">
+            💡 Asigna las cuentas del <strong>Plan de Cuentas</strong> que el sistema usará automáticamente al generar asientos contables.
+        </div>
+    </div>
+}
+
+@code {
+    private string _tabActiva = "sri";
+    private readonly Dictionary<string, string> _tabs = new()
+    {
+        ["sri"]     = "🇪🇨 Datos SRI",
+        ["iva"]     = "📊 Tasas IVA",
+        ["periodos"]= "📅 Ejercicios y Períodos",
+        ["cuentas"] = "🗂 Cuentas Predeterminadas",
+    };
+
+    private ConfigGlobal?              _cfg          = null;
+    private List<TasaIva>              _tasasIva     = new();
+    private List<EjercicioFiscal>      _ejercicios   = new();
+    private List<PeriodoContable>      _periodos     = new();
+    private List<CuentaPredeterminada> _cuentasPred  = new();
+    private List<CuentaContable>       _cuentas      = new();
+
+    private string _msg   = string.Empty;
+    private bool   _error = false;
+    private bool   _guardando = false;
+
+    private int?   _editIvaId  = null;
+    private int?   _editCpId   = null;
+    private int    _cuentaSelId = 0;
+    private int    _ejercicioSel = DateTime.Now.Year;
+    private int    _nuevoAnio    = DateTime.Now.Year + 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tCfg      = Repo.GetConfigAsync();
+        var tIva      = Repo.GetTasasIvaAsync();
+        var tEjerc    = Repo.GetEjerciciosAsync();
+        var tCuentas  = PlanRepo.GetAllAsync(activo: true);
+
+        await Task.WhenAll(tCfg, tIva, tEjerc, tCuentas);
+
+        _cfg         = tCfg.Result;
+        _tasasIva    = tIva.Result;
+        _ejercicios  = tEjerc.Result;
+        _cuentas     = tCuentas.Result;
+
+        _ejercicioSel = _cfg.EjercicioActivo;
+        await CargarPeriodosAsync(_ejercicioSel);
+        await CargarCuentasPredAsync();
+    }
+
+    private async Task CargarPeriodosAsync(int anio)
+    {
+        _periodos = await Repo.GetPeriodosByAnioAsync(anio);
+        StateHasChanged();
+    }
+
+    private async Task CargarCuentasPredAsync()
+    {
+        _cuentasPred = await Repo.GetCuentasPredeterminadasAsync();
+    }
+
+    private void SeleccionarEjercicio(int anio)
+    {
+        _ejercicioSel = anio;
+        _ = CargarPeriodosAsync(anio);
+    }
+
+    // ── Config SRI ───────────────────────────────────────────
+    private async Task GuardarConfigAsync()
+    {
+        if (_cfg == null) return;
+        _guardando = true;
+        _msg = string.Empty;
+        try
+        {
+            await Repo.UpsertConfigAsync(_cfg, Session.UsuarioActual?.NombreCompleto ?? "");
+            _msg = "✓ Configuración SRI guardada correctamente.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+        _guardando = false;
+    }
+
+    // ── Tasas IVA ────────────────────────────────────────────
+    private async Task GuardarIvaAsync(TasaIva tasa)
+    {
+        _msg = string.Empty;
+        try
+        {
+            await Repo.UpdateTasaIvaAsync(tasa);
+            // Sincronizar predeterminado en lista local
+            if (tasa.Predeterminado)
+                foreach (var t in _tasasIva.Where(x => x.Id != tasa.Id))
+                    t.Predeterminado = false;
+            _editIvaId = null;
+            _msg = $"✓ Tasa '{tasa.Codigo}' guardada.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+    }
+
+    // ── Ejercicios ───────────────────────────────────────────
+    private async Task CrearEjercicioAsync()
+    {
+        _msg = string.Empty;
+        try
+        {
+            await Repo.InsertEjercicioAsync(_nuevoAnio, Session.UsuarioActual?.NombreCompleto ?? "");
+            _ejercicios = await Repo.GetEjerciciosAsync();
+            _msg = $"✓ Ejercicio {_nuevoAnio} creado con 12 períodos.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+    }
+
+    private async Task CerrarEjercicioAsync(int anio)
+    {
+        _msg = string.Empty;
+        try
+        {
+            await Repo.CerrarEjercicioAsync(anio, Session.UsuarioActual?.NombreCompleto ?? "");
+            _ejercicios = await Repo.GetEjerciciosAsync();
+            await CargarPeriodosAsync(_ejercicioSel);
+            _msg = $"✓ Ejercicio {anio} cerrado.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+    }
+
+    // ── Períodos ─────────────────────────────────────────────
+    private async Task CerrarPeriodoAsync(int anio, int mes)
+    {
+        _msg = string.Empty;
+        try
+        {
+            await Repo.CerrarPeriodoAsync(anio, mes, Session.UsuarioActual?.NombreCompleto ?? "");
+            await CargarPeriodosAsync(_ejercicioSel);
+            _msg = $"✓ Período {mes}/{anio} cerrado.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+    }
+
+    private async Task ReabrirPeriodoAsync(int anio, int mes)
+    {
+        _msg = string.Empty;
+        try
+        {
+            await Repo.ReabrirPeriodoAsync(anio, mes, Session.UsuarioActual?.NombreCompleto ?? "");
+            await CargarPeriodosAsync(_ejercicioSel);
+            _msg = $"✓ Período {mes}/{anio} reabierto.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+    }
+
+    // ── Cuentas Predeterminadas ───────────────────────────────
+    private void AbrirEditCuenta(CuentaPredeterminada cp)
+    {
+        _editCpId    = cp.Id;
+        _cuentaSelId = cp.CuentaId ?? 0;
+    }
+
+    private async Task GuardarCuentaPredAsync(CuentaPredeterminada cp)
+    {
+        _msg = string.Empty;
+        try
+        {
+            int? newId = _cuentaSelId == 0 ? null : _cuentaSelId;
+            await Repo.UpdateCuentaPredeterminadaAsync(cp.Id, newId);
+            await CargarCuentasPredAsync();
+            _editCpId = null;
+            _msg = $"✓ Cuenta '{cp.Clave}' actualizada.";
+            _error = false;
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+    }
+}

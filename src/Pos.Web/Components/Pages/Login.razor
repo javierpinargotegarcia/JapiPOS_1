@@ -1,0 +1,140 @@
+@page "/login"
+@page "/"
+@layout EmptyLayout
+@inject UsuarioService UsuarioService
+@inject MenuService MenuService
+@inject UsuarioLocalService UsuarioLocalSvc
+@inject SessionContext Session
+@inject SessionStorageService SessionStorage
+@inject NavigationManager Nav
+@inject AuditoriaService Auditoria
+@inject IHttpContextAccessor HttpCtx
+@inject IConfigSesionRepository ConfigSesionRepo
+@inject ISesionActivaRepository SesionRepo
+
+<PageTitle>JAPI POS — Iniciar sesión</PageTitle>
+
+<div class="login-page">
+    <div class="login-card">
+
+        <div class="login-brand">
+            <img src="/images/logo/logo.png" alt="Logo" class="login-logo"
+                 style="width:72px;height:72px;object-fit:contain;display:block;margin:0 auto" />
+        </div>
+
+        <div class="login-heading">Iniciar sesión</div>
+
+        <div class="form-group">
+            <label class="form-label">Usuario</label>
+            <input class="form-control" @bind="usuario" @bind:event="oninput"
+                   placeholder="Nombre de usuario" autocomplete="username" />
+        </div>
+
+        <div class="form-group" style="margin-bottom:20px">
+            <label class="form-label">Contraseña</label>
+            <input class="form-control" type="password" @bind="password" @bind:event="oninput"
+                   placeholder="••••••••" autocomplete="current-password"
+                   @onkeydown="OnKeyDown" />
+        </div>
+
+        @if (!string.IsNullOrEmpty(errorMsg))
+        {
+            <div class="alert-danger">@errorMsg</div>
+        }
+
+        <button class="btn btn-primary" style="width:100%"
+                @onclick="LoginAsync" disabled="@(cargando || !PuedeLogin)">
+            @if (cargando) { <span>Verificando…</span> }
+            else           { <span>Ingresar</span> }
+        </button>
+
+        @if (cargando)
+        {
+            <div class="loading-bar" style="margin-top:12px">
+                <div class="loading-bar-inner"></div>
+            </div>
+        }
+
+        <div style="text-align:center;margin-top:24px;font-size:11px;color:#3A5272">
+            JAPI POS v1.0.0
+        </div>
+    </div>
+</div>
+
+@code {
+    private string usuario  = "";
+    private string password = "";
+    private string errorMsg = "";
+    private bool   cargando = false;
+
+    private bool PuedeLogin =>
+        !string.IsNullOrWhiteSpace(usuario) && !string.IsNullOrWhiteSpace(password);
+
+    protected override void OnInitialized()
+    {
+        if (Session.IsAuthenticated)
+            Nav.NavigateTo("/dashboard");
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && PuedeLogin)
+            await LoginAsync();
+    }
+
+    private async Task LoginAsync()
+    {
+        errorMsg = "";
+        cargando = true;
+
+        var resultLogin = await UsuarioService.LoginAsync(usuario.Trim(), password);
+
+        if (!resultLogin.IsSuccess)
+        {
+            errorMsg = resultLogin.ErrorMessage ?? "Credenciales incorrectas.";
+            cargando = false;
+            return;
+        }
+
+        var u          = resultLogin.Data!;
+        var resultMenu = await MenuService.GetMenuPorRolAsync(u.RolId);
+        var menu       = resultMenu.IsSuccess ? resultMenu.Data! : new List<MenuItem>();
+
+        // Cargar configuración local del usuario (sucursal / bodega / terminal asignada)
+        var resultLocal = await UsuarioLocalSvc.GetByUsuarioAsync(u.Id);
+        var local       = resultLocal.IsSuccess ? resultLocal.Data : null;
+
+        // S.5 — Cargar config de sesión y verificar límite de pestañas
+        var configSesion = await ConfigSesionRepo.GetByRolAsync(u.RolId);
+        var tiempoMin    = configSesion?.TiempoInactividadMin   ?? 30;
+        var avisoMin     = configSesion?.MinutosAvisoExpiracion ?? 2;
+
+        var ip        = HttpCtx.HttpContext?.Connection.RemoteIpAddress?.ToString();
+        var userAgent = HttpCtx.HttpContext?.Request.Headers["User-Agent"].ToString();
+        var sessionId = Guid.NewGuid();
+
+        var resultSesion = await SesionRepo.CrearAsync(sessionId, u.Id, u.NombreUsuario, u.RolId, ip, userAgent);
+        if (!resultSesion.Permitido)
+        {
+            errorMsg = resultSesion.Mensaje;
+            cargando = false;
+            return;
+        }
+
+        Session.IniciarSesion(u, menu, sessionId, tiempoMin, avisoMin);
+        Session.SetLocal(local);
+        await SessionStorage.GuardarAsync(u, menu, local);
+
+        // S.1 — Auditoría de login exitoso
+        Auditoria.Registrar(
+            usuarioId:    u.Id,
+            nombreUsuario: u.NombreUsuario,
+            modulo:       AuditoriaModulos.Seguridad,
+            tipoAccion:   AuditoriaTipos.Login,
+            descripcion:  $"Login exitoso desde IP {ip}",
+            ip:           ip);
+
+        cargando = false;
+        Nav.NavigateTo("/dashboard");
+    }
+}

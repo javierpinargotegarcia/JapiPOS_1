@@ -1,0 +1,201 @@
+@page "/configuracion/secuencias"
+@inject SecuenciaDocumentoService SecuenciaSvc
+
+<PageTitle>Secuencias de Documentos</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">⚙️ Secuencias de Documentos</div>
+        <div class="page-subtitle">Configuración de numeración automática por tipo de documento</div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (!string.IsNullOrEmpty(_ok))
+{
+    <div class="alert alert-success">@_ok</div>
+}
+
+<div class="card" style="padding:0;overflow:hidden">
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Tipo</th>
+                    <th>Descripción</th>
+                    <th>Prefijo</th>
+                    <th style="text-align:center">Longitud</th>
+                    <th style="text-align:right">Último generado</th>
+                    <th style="text-align:right">Próximo número</th>
+                    <th style="text-align:center">Activo</th>
+                    <th style="text-align:center">Actualizado</th>
+                    <th style="text-align:center">Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _secuencias)
+                {
+                    <tr>
+                        <td><span class="badge badge-success" style="font-size:12px">@s.TipoDocumento</span></td>
+                        <td style="font-weight:600">@s.Descripcion</td>
+                        <td><code style="font-size:13px">@s.Prefijo</code></td>
+                        <td style="text-align:center">@s.Longitud dígitos</td>
+                        <td style="text-align:right;color:var(--text-muted)">@s.UltimoNumero</td>
+                        <td style="text-align:right;font-weight:700;color:var(--primary)">@s.ProximoNumero</td>
+                        <td style="text-align:center">
+                            @if (s.Activo)
+                            { <span class="badge badge-success">Activo</span> }
+                            else
+                            { <span class="badge badge-danger">Inactivo</span> }
+                        </td>
+                        <td style="text-align:center;font-size:12px;color:var(--text-muted)">@s.FechaModificacion.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td style="text-align:center">
+                            <button class="btn btn-secondary btn-sm" @onclick="() => AbrirEditar(s)">✏ Editar</button>
+                        </td>
+                    </tr>
+                }
+                @if (!_secuencias.Any() && !_cargando)
+                {
+                    <tr><td colspan="9" style="text-align:center;padding:32px;color:var(--text-muted)">Sin secuencias configuradas.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_cargando)
+    {
+        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+    }
+</div>
+
+<!-- Info -->
+<div class="card" style="padding:16px;margin-top:16px;font-size:13px;color:var(--text-muted)">
+    <strong style="color:var(--text)">ℹ️ Sobre las secuencias</strong>
+    <ul style="margin:8px 0 0 16px;line-height:1.8">
+        <li><strong>ING</strong> — Ingresos manuales de mercadería desde el Kardex.</li>
+        <li><strong>EGR</strong> — Egresos manuales de mercadería desde el Kardex.</li>
+        <li><strong>TRF</strong> — Transferencias entre bodegas.</li>
+        <li><strong>OC</strong> — Órdenes de Compra.</li>
+        <li>Configurar <strong>Valor Actual = 0</strong> para reiniciar la secuencia desde 1.</li>
+        <li>El prefijo se convierte automáticamente a mayúsculas.</li>
+    </ul>
+</div>
+
+<!-- MODAL EDITAR -->
+@if (_editando != null)
+{
+    <div class="modal-overlay" @onclick="Cancelar">
+        <div class="modal-box" @onclick:stopPropagation>
+
+            <div class="modal-header">
+                <span class="modal-title">✏ Editar Secuencia — @_editando.TipoDocumento</span>
+                <button class="modal-close" @onclick="Cancelar">✕</button>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div style="grid-column:1/-1">
+                    <label class="form-label">Descripción</label>
+                    <input class="form-control" @bind="_editando.Descripcion" />
+                </div>
+                <div>
+                    <label class="form-label">Prefijo <span style="color:var(--text-muted);font-size:11px">(máx. 10 chars)</span></label>
+                    <input class="form-control" @bind="_editando.Prefijo" maxlength="10"
+                           style="text-transform:uppercase" />
+                </div>
+                <div>
+                    <label class="form-label">Longitud de dígitos <span style="color:var(--text-muted);font-size:11px">(1–10)</span></label>
+                    <input class="form-control" type="number" min="1" max="10" @bind="_editando.Longitud" />
+                </div>
+                <div>
+                    <label class="form-label">Valor Actual <span style="color:var(--text-muted);font-size:11px">(0 = reiniciar)</span></label>
+                    <input class="form-control" type="number" min="0" @bind="_editando.ValorActual" />
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;padding-top:24px">
+                    <input type="checkbox" id="chkActivo" @bind="_editando.Activo" />
+                    <label for="chkActivo">Secuencia activa</label>
+                </div>
+            </div>
+
+            <!-- Preview -->
+            <div style="margin-top:16px;padding:12px;background:var(--bg);border-radius:8px;display:flex;gap:24px;align-items:center">
+                <div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:2px">ÚLTIMO GENERADO</div>
+                    <div style="font-weight:600">@_editando.UltimoNumero</div>
+                </div>
+                <div style="color:var(--text-muted)">→</div>
+                <div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:2px">PRÓXIMO NÚMERO</div>
+                    <div style="font-weight:700;color:var(--primary);font-size:18px">@_editando.ProximoNumero</div>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_errorModal))
+            {
+                <div class="alert-danger" style="margin-top:12px">@_errorModal</div>
+            }
+
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+                <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                <button class="btn btn-primary" @onclick="Guardar" disabled="@_guardando">
+                    @(_guardando ? "Guardando…" : "✔ Guardar")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<SecuenciaDocumento> _secuencias = new();
+    private SecuenciaDocumento?      _editando;
+    private bool   _cargando;
+    private bool   _guardando;
+    private string _error      = string.Empty;
+    private string _errorModal = string.Empty;
+    private string _ok         = string.Empty;
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    private async Task Cargar()
+    {
+        _cargando = true;
+        var r = await SecuenciaSvc.GetAllAsync();
+        _cargando = false;
+        if (r.IsSuccess) _secuencias = r.Data!;
+        else _error = r.ErrorMessage ?? "Error al cargar.";
+    }
+
+    private void AbrirEditar(SecuenciaDocumento s) =>
+        _editando = new SecuenciaDocumento
+        {
+            Id                = s.Id,
+            TipoDocumento     = s.TipoDocumento,
+            Descripcion       = s.Descripcion,
+            Prefijo           = s.Prefijo,
+            Longitud          = s.Longitud,
+            ValorActual       = s.ValorActual,
+            Activo            = s.Activo,
+            FechaModificacion = s.FechaModificacion
+        };
+
+    private void Cancelar() { _editando = null; _errorModal = string.Empty; }
+
+    private async Task Guardar()
+    {
+        _errorModal = string.Empty;
+        _guardando  = true;
+        var r = await SecuenciaSvc.ActualizarAsync(_editando!);
+        _guardando  = false;
+
+        if (!r.IsSuccess) { _errorModal = r.ErrorMessage ?? "Error al guardar."; return; }
+
+        _ok = $"Secuencia {_editando!.TipoDocumento} actualizada correctamente.";
+        _editando = null;
+        await Cargar();
+        // Limpiar mensaje de éxito después de 3 seg
+        await Task.Delay(3000);
+        _ok = string.Empty;
+        StateHasChanged();
+    }
+}

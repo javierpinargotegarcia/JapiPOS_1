@@ -1,0 +1,235 @@
+@page "/compras/informes/proveedores"
+@page "/compras/informes/periodo"
+@using Pos.Web.Core
+@inject OrdenCompraService OCSvc
+@inject NavigationManager Nav
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Informe de Compras</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">📊 Informe de Compras</div>
+        <div class="page-subtitle">Órdenes de compra por proveedor y período</div>
+    </div>
+    <button class="btn btn-secondary" @onclick="ExportarExcel" disabled="@(!_lista.Any())">📥 Excel</button>
+</div>
+
+<div class="filters-bar">
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+
+    <span class="filter-label">Proveedor:</span>
+    <select class="form-control" style="width:170px" @bind="_proveedorFiltro">
+        <option value="">Todos</option>
+        @foreach (var p in _proveedores)
+        {
+            <option value="@p">@p</option>
+        }
+    </select>
+
+    <span class="filter-label">Usuario:</span>
+    <select class="form-control" style="width:150px" @bind="_usuarioFiltro">
+        <option value="">Todos</option>
+        @foreach (var u in _usuarios)
+        {
+            <option value="@u">@u</option>
+        }
+    </select>
+
+    <span class="filter-label">Documento:</span>
+    <input type="text" class="form-control" style="width:130px" placeholder="Nº factura…"
+           @bind="_documentoFiltro" @bind:event="oninput" />
+
+    <span class="filter-label">Estado:</span>
+    <select class="form-control" style="width:140px" @bind="_estadoFiltro">
+        <option value="">Todos</option>
+        <option value="PENDIENTE">PENDIENTE</option>
+        <option value="RECIBIDA">RECIBIDA</option>
+        <option value="ANULADA">ANULADA</option>
+    </select>
+    <button class="btn btn-secondary btn-sm" @onclick="Cargar">🔍 Consultar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@if (_lista.Any())
+{
+    <!-- Resumen por Proveedor -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0">
+        <div class="card" style="padding:16px">
+            <div style="font-weight:700;margin-bottom:12px;color:var(--text-muted);font-size:12px;text-transform:uppercase">Por Proveedor</div>
+            <table style="width:100%;border-collapse:collapse">
+                <thead>
+                    <tr style="border-bottom:1px solid var(--border)">
+                        <th style="padding:6px;text-align:left;font-size:12px">Proveedor</th>
+                        <th style="padding:6px;text-align:right;font-size:12px"># OC</th>
+                        <th style="padding:6px;text-align:right;font-size:12px">Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in _lista.GroupBy(o => o.ProveedorNombre).OrderByDescending(g => g.Sum(o => o.TotalImporte)))
+                    {
+                        <tr style="border-bottom:1px solid var(--border)">
+                            <td style="padding:6px;font-size:13px">@g.Key</td>
+                            <td style="padding:6px;text-align:right;font-size:13px">@g.Count()</td>
+                            <td style="padding:6px;text-align:right;font-weight:700;font-size:13px">@g.Sum(o => o.TotalImporte).ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="font-weight:700">
+                        <td style="padding:6px">TOTAL</td>
+                        <td style="padding:6px;text-align:right">@_lista.Count</td>
+                        <td style="padding:6px;text-align:right">@_lista.Sum(o => o.TotalImporte).ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <div class="card" style="padding:16px">
+            <div style="font-weight:700;margin-bottom:12px;color:var(--text-muted);font-size:12px;text-transform:uppercase">Por Estado</div>
+            @foreach (var g in _lista.GroupBy(o => o.Estado))
+            {
+                var pct = (double)g.Count() / _lista.Count * 100;
+                <div style="margin-bottom:12px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+                        <span class="badge @BadgeClass(g.Key)">@g.Key</span>
+                        <span style="font-weight:700">@g.Sum(o => o.TotalImporte).ToString("N2") (@g.Count() OC)</span>
+                    </div>
+                    <div style="height:8px;background:var(--border);border-radius:4px">
+                        <div style="height:8px;width:@pct.ToString("N0")%;background:var(--primary);border-radius:4px"></div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Detalle -->
+    <div class="card" style="padding:0;overflow:hidden">
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Número</th>
+                        <th>Fecha</th>
+                        <th>Proveedor</th>
+                        <th>Factura</th>
+                        <th>Bodega</th>
+                        <th>Usuario</th>
+                        <th>Estado</th>
+                        <th style="text-align:right">Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var oc in _lista.OrderByDescending(o => o.FechaCreacion))
+                    {
+                        <tr>
+                            <td style="font-weight:600">@oc.Numero</td>
+                            <td>@oc.FechaCreacion.ToString("dd/MM/yyyy")</td>
+                            <td>@oc.ProveedorNombre</td>
+                            <td class="text-muted">@(oc.NumeroFactura ?? "-")</td>
+                            <td class="text-muted">@oc.BodegaNombre</td>
+                            <td class="text-muted" style="font-size:12px">@oc.UsuarioNombre</td>
+                            <td><span class="badge @BadgeClass(oc.Estado)">@oc.Estado</span></td>
+                            <td style="text-align:right;font-weight:700">@oc.TotalImporte.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr style="font-weight:700;background:var(--surface-2);border-top:2px solid var(--border)">
+                        <td colspan="7">TOTAL (@_lista.Count órdenes)</td>
+                        <td style="text-align:right">@_lista.Sum(o => o.TotalImporte).ToString("N2")</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        @if (_cargando)
+        {
+            <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+        }
+    </div>
+}
+else if (!_cargando)
+{
+    <div class="card" style="padding:32px;text-align:center;color:var(--text-muted)">
+        Seleccione un período y presione Consultar.
+    </div>
+}
+
+@code {
+    private DateTime _desde           = DateTime.Today.AddMonths(-1);
+    private DateTime _hasta           = DateTime.Today;
+    private string   _estadoFiltro    = "";
+    private string   _proveedorFiltro = "";
+    private string   _usuarioFiltro   = "";
+    private string   _documentoFiltro = "";
+    private bool     _cargando;
+    private string   _error           = string.Empty;
+
+    private List<OrdenCompra> _lista      = new();
+    private List<string>      _proveedores = new();
+    private List<string>      _usuarios    = new();
+
+    private async Task Cargar()
+    {
+        _cargando = true;
+        _error    = string.Empty;
+
+        var r = await OCSvc.GetAllAsync();
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error."; _cargando = false; return; }
+
+        var todas = r.Data!
+            .Where(o => o.FechaCreacion.Date >= _desde.Date && o.FechaCreacion.Date <= _hasta.Date)
+            .ToList();
+
+        // Poblar filtros dinámicos
+        _proveedores = todas.Select(o => o.ProveedorNombre).Distinct().OrderBy(x => x).ToList();
+        _usuarios    = todas.Select(o => o.UsuarioNombre).Distinct().OrderBy(x => x).ToList();
+
+        // Aplicar filtros seleccionados
+        _lista = todas
+            .Where(o => string.IsNullOrEmpty(_estadoFiltro)    || o.Estado == _estadoFiltro)
+            .Where(o => string.IsNullOrEmpty(_proveedorFiltro) || o.ProveedorNombre == _proveedorFiltro)
+            .Where(o => string.IsNullOrEmpty(_usuarioFiltro)   || o.UsuarioNombre   == _usuarioFiltro)
+            .Where(o => string.IsNullOrEmpty(_documentoFiltro) ||
+                        (o.NumeroFactura ?? "").Contains(_documentoFiltro, StringComparison.OrdinalIgnoreCase) ||
+                        o.Numero.Contains(_documentoFiltro, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        _cargando = false;
+    }
+
+    private async Task ExportarExcel()
+    {
+        var fecha = DateTime.Today.ToString("yyyyMMdd");
+        await ExcelSvc.ExportarAsync(
+            $"compras_{fecha}.xlsx",
+            "Órdenes de Compra",
+            _lista.OrderByDescending(o => o.FechaCreacion),
+            new ExcelColumna<OrdenCompra>[]
+            {
+                new("Número",    o => o.Numero),
+                new("Fecha",     o => o.FechaCreacion, "dd/MM/yyyy"),
+                new("Proveedor", o => o.ProveedorNombre),
+                new("Factura",   o => o.NumeroFactura ?? "-"),
+                new("Bodega",    o => o.BodegaNombre),
+                new("Usuario",   o => o.UsuarioNombre),
+                new("Estado",    o => o.Estado),
+                new("Total",     o => o.TotalImporte, "#,##0.00"),
+            });
+    }
+
+    private static string BadgeClass(string estado) => estado switch
+    {
+        "PENDIENTE" => "badge-warning",
+        "RECIBIDA"  => "badge-success",
+        "ANULADA"   => "badge-danger",
+        _           => "badge-secondary"
+    };
+}

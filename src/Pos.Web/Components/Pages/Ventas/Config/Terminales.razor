@@ -1,0 +1,249 @@
+@page "/ventas/config/terminales"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@inject TerminalPOSService TerminalSvc
+@inject SucursalService SucursalSvc
+@inject BodegaService BodegaSvc
+
+<PageTitle>Terminales POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Terminales POS</div>
+        <div class="page-subtitle">Configure qué sucursal y bodega usa cada terminal física</div>
+    </div>
+    <button class="btn btn-primary" @onclick="NuevaTerminal">+ Nueva Terminal</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<div style="display:grid;grid-template-columns:1fr @(_panelAbierto ? "360px" : "0");gap:16px">
+
+    <!-- Tabla -->
+    <div class="card" style="padding:0;overflow:hidden">
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Terminal</th>
+                        <th>Sucursal</th>
+                        <th>Bodega</th>
+                        <th>Descripción</th>
+                        <th>Estado</th>
+                        <th style="text-align:center">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in _lista)
+                    {
+                        <tr class="@(t.Id == _form.Id ? "row-selected" : "")">
+                            <td style="font-weight:600">@t.Nombre</td>
+                            <td>@t.SucursalNombre</td>
+                            <td class="text-muted">@t.BodegaNombre</td>
+                            <td class="text-muted" style="font-size:12px">@(t.Descripcion ?? "—")</td>
+                            <td>
+                                @if (t.Activa)
+                                { <span class="badge badge-success">Activa</span> }
+                                else
+                                { <span class="badge badge-secondary">Inactiva</span> }
+                            </td>
+                            <td style="text-align:center">
+                                <button class="btn btn-sm btn-secondary" @onclick="() => Seleccionar(t)">Editar</button>
+                                <button class="btn btn-sm btn-danger"    @onclick="() => EliminarAsync(t.Id)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                    @if (!_lista.Any())
+                    {
+                        <tr><td colspan="6" style="text-align:center;padding:32px;color:var(--text-muted)">
+                            Sin terminales configuradas. Crea la primera.
+                        </td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Panel formulario -->
+    @if (_panelAbierto)
+    {
+        <div class="card" style="padding:20px;align-self:start">
+            <div style="font-weight:700;font-size:15px;margin-bottom:16px">
+                @(_form.Id == 0 ? "Nueva Terminal" : "Editar Terminal")
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Nombre *</label>
+                <input class="form-control @(_valNombre ? "input-error" : "")"
+                       @bind="_form.Nombre" placeholder="Ej: Caja Principal" />
+                @if (_valNombre) { <small class="text-danger">Requerido</small> }
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Sucursal *</label>
+                <select class="form-control @(_valSucursal ? "input-error" : "")"
+                        value="@_fSucursalId" @onchange="OnSucursalChanged">
+                    <option value="0">-- Seleccione --</option>
+                    @foreach (var s in _sucursales)
+                    {
+                        <option value="@s.Id">@s.Nombre</option>
+                    }
+                </select>
+                @if (_valSucursal) { <small class="text-danger">Requerido</small> }
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Bodega *</label>
+                <select class="form-control @(_valBodega ? "input-error" : "")"
+                        @bind="_form.BodegaId">
+                    <option value="0">-- Seleccione --</option>
+                    @foreach (var b in _bodegasFiltradas)
+                    {
+                        <option value="@b.Id">@b.Nombre</option>
+                    }
+                </select>
+                @if (_valBodega) { <small class="text-danger">Requerido</small> }
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Descripción</label>
+                <input class="form-control" @bind="_form.Descripcion" placeholder="Opcional..." />
+            </div>
+
+            @if (_form.Id > 0)
+            {
+                <div class="form-group">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                        <input type="checkbox" @bind="_form.Activa" />
+                        <span class="form-label" style="margin:0">Terminal activa</span>
+                    </label>
+                </div>
+            }
+
+            <div style="display:flex;gap:8px;margin-top:8px">
+                <button class="btn btn-primary" style="flex:1" @onclick="GuardarAsync" disabled="@_procesando">
+                    @(_procesando ? "Guardando..." : "Guardar")
+                </button>
+                <button class="btn btn-secondary" @onclick="CerrarPanel">Cancelar</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<TerminalPOS> _lista            = new();
+    private List<Sucursal>    _sucursales        = new();
+    private List<Bodega>      _bodegas           = new();
+    private List<Bodega>      _bodegasFiltradas  = new();
+
+    private TerminalPOS _form = new();
+    private int  _fSucursalId;
+    private bool _panelAbierto;
+    private bool _procesando;
+    private string _msg   = string.Empty;
+    private bool   _error;
+    private bool _valNombre;
+    private bool _valSucursal;
+    private bool _valBodega;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ts = SucursalSvc.GetAllAsync();
+        var tb = BodegaSvc.GetAllAsync();
+        var tt = TerminalSvc.GetAllAsync();
+        await Task.WhenAll(ts, tb, tt);
+
+        if (ts.Result.IsSuccess) _sucursales       = ts.Result.Data!.Where(s => s.Activo).ToList();
+        if (tb.Result.IsSuccess) { _bodegas = tb.Result.Data!; _bodegasFiltradas = _bodegas; }
+        if (tt.Result.IsSuccess) _lista            = tt.Result.Data!;
+    }
+
+    private void NuevaTerminal()
+    {
+        _form             = new TerminalPOS { Activa = true };
+        _fSucursalId      = 0;
+        _bodegasFiltradas = _bodegas;
+        LimpiarValidaciones();
+        _panelAbierto = true;
+    }
+
+    private void Seleccionar(TerminalPOS t)
+    {
+        _form = new TerminalPOS
+        {
+            Id          = t.Id,
+            Nombre      = t.Nombre,
+            SucursalId  = t.SucursalId,
+            BodegaId    = t.BodegaId,
+            Descripcion = t.Descripcion,
+            Activa      = t.Activa
+        };
+        _fSucursalId      = t.SucursalId;
+        _bodegasFiltradas = _bodegas.Where(b => b.SucursalId == t.SucursalId).ToList();
+        if (!_bodegasFiltradas.Any()) _bodegasFiltradas = _bodegas;
+        LimpiarValidaciones();
+        _panelAbierto = true;
+    }
+
+    private void OnSucursalChanged(ChangeEventArgs e)
+    {
+        _fSucursalId      = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        _form.SucursalId  = _fSucursalId;
+        _form.BodegaId    = 0;
+        _bodegasFiltradas = _fSucursalId > 0
+            ? _bodegas.Where(b => b.SucursalId == _fSucursalId).ToList()
+            : _bodegas;
+
+        var suc = _sucursales.FirstOrDefault(s => s.Id == _fSucursalId);
+        if (suc?.BodegaPrincipalId.HasValue == true)
+            _form.BodegaId = suc.BodegaPrincipalId.Value;
+    }
+
+    private async Task GuardarAsync()
+    {
+        LimpiarValidaciones();
+        _valNombre   = string.IsNullOrWhiteSpace(_form.Nombre);
+        _valSucursal = _fSucursalId <= 0;
+        _valBodega   = _form.BodegaId <= 0;
+        if (_valNombre || _valSucursal || _valBodega) return;
+
+        _form.SucursalId = _fSucursalId;
+        _procesando = true; _msg = string.Empty; _error = false;
+
+        if (_form.Id == 0)
+        {
+            var r = await TerminalSvc.InsertAsync(_form);
+            if (r.IsSuccess) { _msg = "Terminal creada."; await RecargarLista(); CerrarPanel(); }
+            else             { _msg = r.ErrorMessage; _error = true; }
+        }
+        else
+        {
+            var r = await TerminalSvc.UpdateAsync(_form);
+            if (r.IsSuccess) { _msg = "Terminal actualizada."; await RecargarLista(); CerrarPanel(); }
+            else             { _msg = r.ErrorMessage; _error = true; }
+        }
+        _procesando = false;
+    }
+
+    private async Task EliminarAsync(int id)
+    {
+        _msg = string.Empty; _error = false;
+        var r = await TerminalSvc.DeleteAsync(id);
+        if (r.IsSuccess) { _msg = "Terminal eliminada."; await RecargarLista(); }
+        else             { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private async Task RecargarLista()
+    {
+        var r = await TerminalSvc.GetAllAsync();
+        if (r.IsSuccess) _lista = r.Data!;
+    }
+
+    private void CerrarPanel() { _panelAbierto = false; _form = new(); }
+    private void LimpiarValidaciones() { _valNombre = _valSucursal = _valBodega = false; }
+}

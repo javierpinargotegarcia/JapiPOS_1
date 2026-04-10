@@ -1,0 +1,337 @@
+@page "/seguridad/logs"
+@inject IWebHostEnvironment Env
+@inject SessionContext Session
+
+<PageTitle>Visor de Logs</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Visor de Logs del Sistema</div>
+        <div class="page-subtitle">Errores, advertencias y eventos de la aplicación</div>
+    </div>
+</div>
+
+<!-- ── FILTROS ──────────────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:16px">
+    <div class="card-body">
+        <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">
+
+            <div class="form-group" style="margin:0;min-width:180px">
+                <label>Archivo de Log</label>
+                <select class="form-control" @bind="_archivoSeleccionado">
+                    @foreach (var f in _archivos)
+                    {
+                        <option value="@f.FullPath">@f.Etiqueta</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group" style="margin:0;min-width:160px">
+                <label>Nivel</label>
+                <select class="form-control" @bind="_filtroNivel">
+                    <option value="">Todos</option>
+                    <option value="ERR">Solo Errores</option>
+                    <option value="WRN">Advertencias +</option>
+                    <option value="INF">Información +</option>
+                </select>
+            </div>
+
+            <div class="form-group" style="margin:0;min-width:240px">
+                <label>Buscar texto</label>
+                <input class="form-control" type="text" @bind="_textoBusqueda"
+                       placeholder="Ej: SqlException, FacturaId, usuario..." />
+            </div>
+
+            <button class="btn btn-primary" @onclick="CargarAsync">Cargar</button>
+            <button class="btn btn-secondary" @onclick="Limpiar">Limpiar</button>
+        </div>
+    </div>
+</div>
+
+<!-- ── ESTADÍSTICAS ────────────────────────────────────────────────── -->
+@if (_lineas.Any())
+{
+    <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+        <div class="card" style="flex:1;min-width:130px">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:1.8rem;font-weight:700;color:#E2EEFF">@_lineas.Count</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">Total líneas</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1;min-width:130px;border-left:4px solid #ef4444">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:1.8rem;font-weight:700;color:#F87171">@_errores</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">Errores</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1;min-width:130px;border-left:4px solid #f59e0b">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:1.8rem;font-weight:700;color:#F59E0B">@_advertencias</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">Advertencias</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1;min-width:130px;border-left:4px solid #10b981">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:1.8rem;font-weight:700;color:#00C9A7">@_informacion</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">Información</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1;min-width:130px;border-left:4px solid #6366f1">
+            <div class="card-body" style="text-align:center;padding:12px">
+                <div style="font-size:1.8rem;font-weight:700;color:#60a5fa">@_lineaFiltradas</div>
+                <div style="font-size:0.8rem;color:#6B8AAB">Mostrando</div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- ── TABLA DE LOGS ───────────────────────────────────────────────── -->
+@if (_cargando)
+{
+    <div class="card"><div class="card-body" style="text-align:center;padding:40px;color:#6B8AAB">
+        Cargando logs...</div></div>
+}
+else if (!_archivos.Any())
+{
+    <div class="card"><div class="card-body" style="text-align:center;padding:40px;color:#6B8AAB">
+        No se encontró la carpeta de logs. Asegúrese de que la aplicación haya generado eventos primero.
+    </div></div>
+}
+else if (_lineas.Any())
+{
+    var visibles = LineasFiltradas().ToList();
+    if (!visibles.Any())
+    {
+        <div class="card"><div class="card-body" style="text-align:center;padding:30px;color:#6B8AAB">
+            No hay registros que coincidan con los filtros.</div></div>
+    }
+    else
+    {
+        <div class="card">
+            <div class="card-body" style="padding:0">
+                <div style="overflow-x:auto">
+                    <table style="width:100%;border-collapse:collapse;font-size:0.82rem;font-family:monospace">
+                        <thead>
+                            <tr style="background:#0D1B2A;border-bottom:2px solid #1A2F50">
+                                <th style="padding:8px 12px;text-align:left;white-space:nowrap;width:150px;color:#6B8AAB">Fecha / Hora</th>
+                                <th style="padding:8px 12px;text-align:center;width:60px;color:#6B8AAB">Nivel</th>
+                                <th style="padding:8px 12px;text-align:left;color:#6B8AAB">Mensaje</th>
+                                <th style="padding:8px 4px;width:32px"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var entrada in visibles)
+                            {
+                                var bg = entrada.Nivel == "ERR" ? "rgba(248,113,113,0.08)"
+                                       : entrada.Nivel == "WRN" ? "rgba(245,158,11,0.08)"
+                                       : "#111F35";
+                                var borderColor = entrada.Nivel == "ERR" ? "rgba(248,113,113,0.25)"
+                                                : entrada.Nivel == "WRN" ? "rgba(245,158,11,0.25)"
+                                                : "#1A2F50";
+                                <tr style="background:@bg;border-bottom:1px solid @borderColor;vertical-align:top"
+                                    @onclick="() => ToggleDetalle(entrada)">
+                                    <td style="padding:6px 12px;white-space:nowrap;color:#E2EEFF">@entrada.Timestamp</td>
+                                    <td style="padding:6px;text-align:center">
+                                        <span style="@BadgeEstilo(entrada.Nivel);padding:2px 8px;border-radius:9px;font-size:0.75rem;font-weight:600">
+                                            @entrada.Nivel
+                                        </span>
+                                    </td>
+                                    <td style="padding:6px 12px;word-break:break-word;max-width:0">
+                                        <span>@entrada.Mensaje</span>
+                                        @if (entrada.Expandido && !string.IsNullOrWhiteSpace(entrada.Detalle))
+                                        {
+                                            <pre style="margin-top:6px;background:#1f2937;color:#f3f4f6;padding:10px;border-radius:4px;font-size:0.75rem;overflow-x:auto;white-space:pre-wrap">@entrada.Detalle</pre>
+                                        }
+                                    </td>
+                                    <td style="padding:6px 4px;text-align:center">
+                                        @if (!string.IsNullOrWhiteSpace(entrada.Detalle))
+                                        {
+                                            <span style="cursor:pointer;color:#00C9A7;font-size:1rem">
+                                                @(entrada.Expandido ? "▲" : "▼")
+                                            </span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (visibles.Count >= 1000)
+                {
+                    <div style="padding:10px 16px;text-align:center;color:#6B8AAB;font-size:0.8rem;border-top:1px solid #1A2F50">
+                        Se muestran los primeros 1 000 resultados. Refine los filtros para ver más.
+                    </div>
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    // ── Modelos ─────────────────────────────────────────────────
+    record ArchivoLog(string FullPath, string Etiqueta);
+
+    class EntradaLog
+    {
+        public string Timestamp { get; init; } = "";
+        public string Nivel     { get; init; } = "INF";
+        public string Mensaje   { get; init; } = "";
+        public string Detalle   { get; set; }  = "";
+        public bool   Expandido { get; set; }
+    }
+
+    // ── Estado ──────────────────────────────────────────────────
+    List<ArchivoLog> _archivos          = new();
+    string           _archivoSeleccionado = "";
+    string           _filtroNivel       = "WRN";
+    string           _textoBusqueda     = "";
+    List<EntradaLog> _lineas            = new();
+    bool             _cargando          = false;
+
+    int _errores      = 0;
+    int _advertencias = 0;
+    int _informacion  = 0;
+    int _lineaFiltradas = 0;
+
+    // ── Ciclo de vida ────────────────────────────────────────────
+    protected override void OnInitialized()
+    {
+        CargarListaArchivos();
+    }
+
+    void CargarListaArchivos()
+    {
+        var logsDir = Path.Combine(Env.ContentRootPath, "logs");
+        if (!Directory.Exists(logsDir)) return;
+
+        _archivos = Directory.GetFiles(logsDir, "erp-*.log")
+            .OrderByDescending(f => f)
+            .Select(f =>
+            {
+                var name = Path.GetFileNameWithoutExtension(f); // erp-20260404
+                var fecha = name.Length >= 11 ? name[^8..] : name;
+                string etiqueta = fecha;
+                if (DateTime.TryParseExact(fecha, "yyyyMMdd",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out var d))
+                {
+                    var hoy = DateTime.Today;
+                    etiqueta = d.Date == hoy        ? $"Hoy ({d:dd/MM/yyyy})"
+                             : d.Date == hoy.AddDays(-1) ? $"Ayer ({d:dd/MM/yyyy})"
+                             : d.ToString("dddd dd/MM/yyyy");
+                }
+                return new ArchivoLog(f, etiqueta);
+            })
+            .ToList();
+
+        if (_archivos.Any())
+            _archivoSeleccionado = _archivos.First().FullPath;
+    }
+
+    async Task CargarAsync()
+    {
+        if (string.IsNullOrEmpty(_archivoSeleccionado)) return;
+        _cargando = true;
+        StateHasChanged();
+
+        _lineas = await Task.Run(() => ParsearLog(_archivoSeleccionado));
+        _errores       = _lineas.Count(l => l.Nivel == "ERR");
+        _advertencias  = _lineas.Count(l => l.Nivel == "WRN");
+        _informacion   = _lineas.Count(l => l.Nivel == "INF");
+        _lineaFiltradas = LineasFiltradas().Count();
+
+        _cargando = false;
+    }
+
+    void Limpiar()
+    {
+        _lineas = new();
+        _textoBusqueda = "";
+        _filtroNivel = "WRN";
+        _errores = _advertencias = _informacion = _lineaFiltradas = 0;
+    }
+
+    // ── Parsing ──────────────────────────────────────────────────
+    static List<EntradaLog> ParsearLog(string path)
+    {
+        var result = new List<EntradaLog>();
+        if (!File.Exists(path)) return result;
+
+        // Abrir con FileShare.ReadWrite para no bloquear a Serilog
+        using var fs     = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(fs);
+
+        EntradaLog? actual = null;
+        var sbDetalle = new System.Text.StringBuilder();
+
+        void Flush()
+        {
+            if (actual == null) return;
+            actual.Detalle = sbDetalle.ToString().TrimEnd();
+            result.Add(actual);
+            sbDetalle.Clear();
+        }
+
+        while (reader.ReadLine() is { } raw)
+        {
+            // Línea con timestamp: `2026-04-04 10:30:00 [INF] mensaje`
+            if (raw.Length > 25 && raw[4] == '-' && raw[10] == ' ' && raw[19] == ' ' && raw[20] == '[')
+            {
+                Flush();
+                var nivel   = raw.Length > 24 ? raw[21..24] : "INF";
+                var mensaje = raw.Length > 27 ? raw[27..].Trim() : "";
+                actual = new EntradaLog
+                {
+                    Timestamp = raw[..19],
+                    Nivel     = nivel,
+                    Mensaje   = mensaje
+                };
+            }
+            else if (actual != null && !string.IsNullOrWhiteSpace(raw))
+            {
+                // Línea de detalle / stack trace
+                sbDetalle.AppendLine(raw);
+            }
+        }
+        Flush();
+        return result;
+    }
+
+    // ── Filtrado ─────────────────────────────────────────────────
+    IEnumerable<EntradaLog> LineasFiltradas()
+    {
+        var q = _lineas.AsEnumerable();
+
+        q = _filtroNivel switch
+        {
+            "ERR" => q.Where(l => l.Nivel == "ERR"),
+            "WRN" => q.Where(l => l.Nivel == "ERR" || l.Nivel == "WRN"),
+            _     => q
+        };
+
+        if (!string.IsNullOrWhiteSpace(_textoBusqueda))
+        {
+            var txt = _textoBusqueda.Trim();
+            q = q.Where(l => l.Mensaje.Contains(txt, StringComparison.OrdinalIgnoreCase)
+                           || l.Detalle.Contains(txt, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return q.TakeLast(1000); // protección de memoria: últimas 1000
+    }
+
+    // ── Interacción ───────────────────────────────────────────────
+    void ToggleDetalle(EntradaLog e)
+    {
+        if (!string.IsNullOrWhiteSpace(e.Detalle))
+            e.Expandido = !e.Expandido;
+    }
+
+    // ── Estilos ───────────────────────────────────────────────────
+    static string BadgeEstilo(string nivel) => nivel switch
+    {
+        "ERR" => "background:rgba(248,113,113,0.15);color:#F87171",
+        "WRN" => "background:rgba(245,158,11,0.15);color:#F59E0B",
+        "FTL" => "background:#7f1d1d;color:#fff",
+        _     => "background:rgba(0,201,167,0.12);color:#00C9A7"
+    };
+}

@@ -1,0 +1,283 @@
+@page "/contabilidad/rubros"
+@inherits RubrosViewModel
+@using global::Contabilidad.Domain.Contabilidad
+@using global::Contabilidad.Application.Services
+
+<PageTitle>Rubros Contables — JAPI POS</PageTitle>
+
+@* ARCHIVO REESCRITO — contenido completo sigue abajo *@
+
+<!-- ═══ HEADER ═══ -->
+<div class="page-header">
+    <div>
+        <div class="page-title">Contabilidad — Rubros</div>
+        <div class="page-subtitle">Total: @rubros.Count rubros contables</div>
+    </div>
+    <button class="btn btn-primary" @onclick="NuevoRubro">+ Nuevo Rubro</button>
+</div>
+
+<!-- ═══ BÚSQUEDA ═══ -->
+<div class="search-bar">
+    <input class="form-control"
+           @bind="termino" @bind:event="oninput"
+           placeholder="Buscar por código o nombre…"
+           @onkeydown="OnBuscarKey" />
+    <button class="btn btn-secondary" @onclick="BuscarAsync">🔍</button>
+    <button class="btn btn-secondary" @onclick="CargarAsync">↺</button>
+</div>
+
+<!-- ═══ LISTA + PANEL CABECERA ═══ -->
+<div class="content-grid @(!panelVisible ? "no-panel" : "")"
+     style="@(panelVisible ? "grid-template-columns:1fr 520px" : "")"  >
+
+    <!-- Tabla de rubros -->
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Código</th>
+                            <th>Nombre</th>
+                            <th style="width:80px;text-align:center">Líneas</th>
+                            <th style="width:80px;text-align:center">Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in rubros)
+                        {
+                            <tr class="@(rubroSeleccionado?.Id == r.Id ? "selected" : "")"
+                                @onclick="() => Seleccionar(r)">
+                                <td><strong style="font-family:monospace;color:var(--primary)">@r.Codigo</strong></td>
+                                <td>@r.Nombre</td>
+                                <td style="text-align:center;color:var(--text-muted)">@r.NumLineas</td>
+                                <td style="text-align:center">
+                                    <span class="badge @(r.Activo ? "badge-success" : "badge-secondary")" style="font-size:10px">
+                                        @(r.Activo ? "Activo" : "Inactivo")
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                        @if (!rubros.Any())
+                        {
+                            <tr>
+                                <td colspan="4" style="text-align:center;padding:32px;color:var(--text-muted)">
+                                    No hay rubros registrados.
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Panel lateral: campos de cabecera + grid de detalle -->
+    @if (panelVisible)
+    {
+        <div class="side-panel" style="max-width:520px">
+            <div class="card" style="height:auto">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(esNuevo ? "Nuevo Rubro" : "Editar Rubro")</div>
+
+                    <div class="form-row">
+                        <div>
+                            <label class="form-label">Código</label>
+                            <input class="form-control" @bind="fCodigo" placeholder="Ej: IVA_VENTAS" />
+                        </div>
+                        <div>
+                            <label class="form-label">Nombre</label>
+                            <input class="form-control" @bind="fNombre" placeholder="Ej: Rubro IVA en ventas" />
+                        </div>
+                    </div>
+                    <div class="form-check" style="margin-bottom:16px">
+                        <input type="checkbox" id="chkActivo" @bind="fActivo" />
+                        <label for="chkActivo">Activo</label>
+                    </div>
+
+                    <!-- ── Grid Detalle ── -->
+                    <div style="display:flex;align-items:center;justify-content:space-between;
+                                margin-bottom:8px">
+                        <div style="font-weight:600;font-size:13px">
+                            📋 Doble Partida
+                            <span style="font-weight:400;font-size:11px;color:var(--text-muted);margin-left:6px">
+                                <span style="color:var(--primary)">@fDetalle.Count(d => d.Lado=="DEBE") DEBE</span>
+                                · <span style="color:#e67e22">@fDetalle.Count(d => d.Lado=="HABER") HABER</span>
+                            </span>
+                        </div>
+                        <button class="btn btn-secondary btn-sm" @onclick="AgregarLinea">+ Línea</button>
+                    </div>
+
+                    <div style="border:1px solid var(--border);border-radius:6px;overflow:hidden;margin-bottom:16px">
+                        <table style="width:100%;border-collapse:collapse;font-size:12px">
+                            <thead>
+                                <tr style="background:var(--surface-2,#0d1b2a)">
+                                    <th style="padding:7px 10px;text-align:left;border-bottom:1px solid var(--border)">#</th>
+                                    <th style="padding:7px 10px;text-align:left;border-bottom:1px solid var(--border)">Cuenta</th>
+                                    <th style="padding:7px 10px;width:90px;text-align:center;border-bottom:1px solid var(--border)">Lado</th>
+                                    <th style="padding:7px 10px;width:105px;text-align:center;border-bottom:1px solid var(--border)">Origen</th>
+                                    <th style="padding:7px 6px;width:32px;border-bottom:1px solid var(--border)"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @{ int fila = 1; }
+                                @foreach (var det in fDetalle)
+                                {
+                                    <tr style="border-bottom:1px solid var(--border)">
+                                        <td style="padding:6px 10px;color:var(--text-muted)">@(fila++)</td>
+                                        <td style="padding:4px 8px">
+                                            <div style="font-size:11px;margin-bottom:3px">
+                                                @if (det.CuentaId > 0)
+                                                {
+                                                    <span style="font-family:monospace;color:var(--primary);font-weight:700">@det.CuentaCodigo</span>
+                                                    <span style="color:var(--text-muted);margin-left:4px">@det.CuentaNombre</span>
+                                                }
+                                                else
+                                                {
+                                                    <span style="color:var(--text-muted);font-style:italic">Sin cuenta</span>
+                                                }
+                                            </div>
+                                            <button class="btn btn-sm @(det.CuentaId == 0 ? "btn-primary" : "btn-secondary")"
+                                                    style="padding:2px 8px;font-size:11px"
+                                                    @onclick="() => AbrirModalCuenta(det)">
+                                                🔍 @(det.CuentaId > 0 ? "Cambiar" : "Buscar")
+                                            </button>
+                                        </td>
+                                        <td style="padding:4px 8px">
+                                            <select class="form-control" style="font-size:12px;padding:3px 6px" @bind="det.Lado">
+                                                <option value="DEBE">DEBE</option>
+                                                <option value="HABER">HABER</option>
+                                            </select>
+                                        </td>
+                                        <td style="padding:4px 8px">
+                                            <select class="form-control" style="font-size:12px;padding:3px 6px" @bind="det.OrigenValor">
+                                                <option value="TOTAL">TOTAL</option>
+                                                <option value="SUBTOTAL">SUBTOTAL</option>
+                                                <option value="IVA">IVA</option>
+                                                <option value="COSTO">COSTO</option>
+                                                <option value="VARIABLE">VARIABLE</option>
+                                            </select>
+                                        </td>
+                                        <td style="padding:4px 6px;text-align:center">
+                                            <button class="btn btn-sm btn-danger" style="padding:2px 6px"
+                                                    @onclick="() => EliminarLinea(det)">✕</button>
+                                        </td>
+                                    </tr>
+                                }
+                                @if (!fDetalle.Any())
+                                {
+                                    <tr>
+                                        <td colspan="5" style="text-align:center;padding:18px;
+                                                               color:var(--text-muted);font-style:italic;font-size:12px">
+                                            Sin líneas — agregue al menos un DEBE y un HABER
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert-danger" style="margin-bottom:12px">@errorMsg</div>
+                    }
+
+                    <div style="display:flex;gap:8px">
+                        <button class="btn btn-primary" @onclick="GuardarAsync" disabled="@cargando">💾 Guardar</button>
+                        @if (!esNuevo)
+                        {
+                            <button class="btn btn-danger" @onclick="EliminarAsync" disabled="@cargando">🗑 Eliminar</button>
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (cargando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@* ── Grid de detalle full-width ya no se usa — movido al side-panel *@
+
+<!-- ═══ MODAL BUSCADOR DE CUENTA ═══ -->
+@if (_modalCuenta)
+{
+    <div class="modal-overlay" @onclick="CerrarModalCuenta">
+        <div class="modal-box" style="max-width:680px;padding:0;overflow:hidden"
+             @onclick:stopPropagation="true">
+
+            <!-- Header -->
+            <div style="display:flex;align-items:center;justify-content:space-between;
+                        padding:14px 20px;background:var(--surface-2,#0d1b2a);
+                        border-bottom:1px solid var(--border)">
+                <div style="font-weight:600;font-size:15px">🔍 Seleccionar cuenta contable</div>
+                <button class="modal-close" @onclick="CerrarModalCuenta">✕</button>
+            </div>
+
+            <!-- Buscar -->
+            <div style="padding:14px 20px;border-bottom:1px solid var(--border)">
+                <input class="form-control"
+                       @bind="_busqModal" @bind:event="oninput"
+                       placeholder="Escriba código o nombre de la cuenta…"
+                       style="font-size:14px"
+                       autofocus />
+                <div style="font-size:11px;color:var(--text-muted);margin-top:5px">
+                    @CuentasModal.Count resultado(s) — haz clic en la fila para seleccionar
+                </div>
+            </div>
+
+            <!-- Resultados -->
+            <div style="max-height:380px;overflow-y:auto">
+                <table style="width:100%;border-collapse:collapse;font-size:13px">
+                    <thead>
+                        <tr style="background:var(--surface,#1a2a3a);position:sticky;top:0;z-index:2">
+                            <th style="padding:8px 14px;text-align:left;border-bottom:1px solid var(--border);width:120px">Código</th>
+                            <th style="padding:8px 14px;text-align:left;border-bottom:1px solid var(--border)">Nombre</th>
+                            <th style="padding:8px 14px;text-align:left;border-bottom:1px solid var(--border);width:110px">Tipo</th>
+                            <th style="padding:8px 6px;text-align:center;border-bottom:1px solid var(--border);width:60px">Nivel</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in CuentasModal)
+                        {
+                            <tr style="cursor:pointer;border-bottom:1px solid var(--border);
+                                       transition:background .12s"
+                                @onclick="() => SeleccionarCuentaModal(c)"
+                                @onmouseover="e => {}"
+                                class="hover-row">
+                                <td style="padding:10px 14px">
+                                    <strong style="font-family:monospace;color:var(--primary)">@c.Codigo</strong>
+                                </td>
+                                <td style="padding:10px 14px">
+                                    <span style="padding-left:@((c.Nivel - 1) * 14)px">
+                                        @(c.Nivel > 1 ? "└ " : "")@c.Nombre
+                                    </span>
+                                </td>
+                                <td style="padding:10px 14px;font-size:11px;color:var(--text-muted)">@c.Tipo</td>
+                                <td style="padding:10px 6px;text-align:center;color:var(--text-muted)">@c.Nivel</td>
+                            </tr>
+                        }
+                        @if (!CuentasModal.Any())
+                        {
+                            <tr>
+                                <td colspan="4" style="text-align:center;padding:32px;color:var(--text-muted)">
+                                    No se encontraron cuentas para "@_busqModal"
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Footer -->
+            <div style="padding:11px 20px;border-top:1px solid var(--border);
+                        display:flex;justify-content:flex-end">
+                <button class="btn btn-secondary" @onclick="CerrarModalCuenta">Cancelar</button>
+            </div>
+        </div>
+    </div>
+}

@@ -1,0 +1,187 @@
+@page "/inventario/bodegas"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@inject BodegaService BodegaService
+@inject SucursalService SucursalSvc
+
+<PageTitle>Bodegas — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Bodegas / Almacenes</div>
+        <div class="page-subtitle">Total: @bodegas.Count bodegas registradas</div>
+    </div>
+    <button class="btn btn-primary" @onclick="Nueva">+ Nueva Bodega</button>
+</div>
+
+<div class="content-grid @(!panelVisible ? "no-panel" : "")">
+
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Nombre</th>
+                            <th>Sucursal</th>
+                            <th>Ubicación</th>
+                            <th>Principal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var b in bodegas)
+                        {
+                            <tr class="@(seleccionada?.Id == b.Id ? "selected" : "")"
+                                @onclick="() => Seleccionar(b)">
+                                <td>@b.Nombre</td>
+                                <td class="text-muted">@(string.IsNullOrEmpty(b.SucursalNombre) ? "—" : b.SucursalNombre)</td>
+                                <td class="text-muted">@b.Ubicacion</td>
+                                <td>
+                                    @if (b.EsBodegaPrincipal)
+                                    {
+                                        <span class="badge badge-success">✓ Principal</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (panelVisible)
+    {
+        <div class="side-panel">
+            <div class="card">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(esNuevo ? "Nueva Bodega" : "Editar Bodega")</div>
+
+                    <div class="form-group">
+                        <label class="form-label">Nombre *</label>
+                        <input class="form-control" @bind="fNombre" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Sucursal</label>
+                        <select class="form-control" @bind="fSucursalId">
+                            <option value="0">-- Sin sucursal --</option>
+                            @foreach (var s in _sucursales)
+                            {
+                                <option value="@s.Id">@s.Nombre</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Ubicación</label>
+                        <input class="form-control" @bind="fUbicacion" />
+                    </div>
+                    <div class="form-check" style="margin-bottom:20px">
+                        <input type="checkbox" id="chkPrincipal" @bind="fEsPrincipal" />
+                        <label for="chkPrincipal">Es bodega principal</label>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert-danger">@errorMsg</div>
+                    }
+
+                    <div style="display:flex;gap:8px">
+                        <button class="btn btn-primary" @onclick="GuardarAsync" disabled="@cargando">💾 Guardar</button>
+                        @if (!esNuevo)
+                        {
+                            <button class="btn btn-danger" @onclick="EliminarAsync" disabled="@cargando">🗑 Eliminar</button>
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (cargando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Bodega>    bodegas      = new();
+    private List<Sucursal>  _sucursales  = new();
+    private Bodega?         seleccionada;
+    private bool panelVisible, esNuevo, cargando;
+    private string errorMsg = "", fNombre = "", fUbicacion = "";
+    private bool   fEsPrincipal;
+    private int    fId;
+    private int    fSucursalId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(CargarAsync(), CargarSucursalesAsync());
+    }
+
+    private async Task CargarAsync()
+    {
+        var r = await BodegaService.GetAllAsync();
+        if (r.IsSuccess) bodegas = r.Data!;
+    }
+
+    private async Task CargarSucursalesAsync()
+    {
+        var r = await SucursalSvc.GetAllAsync();
+        if (r.IsSuccess) _sucursales = r.Data!.Where(x => x.Activo).ToList();
+    }
+
+    private void Seleccionar(Bodega b)
+    {
+        seleccionada = b; esNuevo = false; panelVisible = true; errorMsg = "";
+        fId = b.Id; fNombre = b.Nombre; fUbicacion = b.Ubicacion;
+        fEsPrincipal = b.EsBodegaPrincipal;
+        fSucursalId = b.SucursalId ?? 0;
+    }
+
+    private void Nueva()
+    {
+        seleccionada = null; esNuevo = true; panelVisible = true; errorMsg = "";
+        fId = 0; fNombre = ""; fUbicacion = ""; fEsPrincipal = false; fSucursalId = 0;
+    }
+
+    private async Task GuardarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var b = new Bodega
+        {
+            Id                = fId,
+            Nombre            = fNombre.Trim(),
+            Ubicacion         = fUbicacion.Trim(),
+            EsBodegaPrincipal = fEsPrincipal,
+            SucursalId        = fSucursalId > 0 ? fSucursalId : null,
+            Activo            = true
+        };
+        if (esNuevo)
+        {
+            var rc = await BodegaService.CrearAsync(b);
+            cargando = false;
+            if (!rc.IsSuccess) { errorMsg = rc.ErrorMessage ?? "Error al guardar."; return; }
+        }
+        else
+        {
+            var ru = await BodegaService.ActualizarAsync(b);
+            cargando = false;
+            if (!ru.IsSuccess) { errorMsg = ru.ErrorMessage ?? "Error al guardar."; return; }
+        }
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private async Task EliminarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var r = await BodegaService.EliminarAsync(fId);
+        cargando = false;
+        if (!r.IsSuccess) { errorMsg = r.ErrorMessage ?? "Error al eliminar."; return; }
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private void Cancelar() { panelVisible = false; seleccionada = null; }
+}

@@ -1,0 +1,250 @@
+@page "/inventario/informes/transferencias"
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@inject TransferenciaService TransferenciaSvc
+@inject BodegaService BodegaSvc
+@inject SucursalService SucursalSvc
+
+<PageTitle>Informe de Transferencias</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Transferencias entre Bodegas</div>
+        <div class="page-subtitle">Historial de movimientos entre bodegas por período</div>
+    </div>
+</div>
+
+<!-- Filtros -->
+<div class="filters-bar">
+    <span class="filter-label">Sucursal:</span>
+    <select class="form-control" style="width:180px" value="@_sucursalId" @onchange="OnSucursalChanged">
+        <option value="0">Todas</option>
+        @foreach (var s in _sucursales)
+        {
+            <option value="@s.Id">@s.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Bodega:</span>
+    <select class="form-control" style="width:160px" @bind="_bodegaFiltro">
+        <option value="0">Todas</option>
+        @foreach (var b in _bodegasFiltradas)
+        {
+            <option value="@b.Id">@b.Nombre</option>
+        }
+    </select>
+
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+
+    <button class="btn btn-secondary btn-sm" @onclick="Aplicar">Consultar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+<!-- Tarjetas resumen -->
+@if (_lista.Any())
+{
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin:12px 0">
+        <div class="card" style="padding:16px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Transferencias</div>
+            <div style="font-size:26px;font-weight:700">@_lista.Count</div>
+        </div>
+        <div class="card" style="padding:16px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Productos movidos</div>
+            <div style="font-size:26px;font-weight:700">@_lista.Sum(t => t.TotalProductos)</div>
+        </div>
+        <div class="card" style="padding:16px">
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Bodegas implicadas</div>
+            <div style="font-size:26px;font-weight:700">
+                @(_lista.Select(t => t.BodegaOrigenId).Union(_lista.Select(t => t.BodegaDestinoId)).Distinct().Count())
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Tabla principal -->
+<div class="card" style="padding:0;overflow:hidden;margin-top:4px">
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Número</th>
+                    <th>Fecha</th>
+                    <th>Origen</th>
+                    <th>Destino</th>
+                    <th style="text-align:right"># Productos</th>
+                    <th>Observación</th>
+                    <th>Usuario</th>
+                    <th style="text-align:center">Detalle</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var t in _lista)
+                {
+                    <tr>
+                        <td style="font-weight:700;color:var(--primary)">@t.Numero</td>
+                        <td style="font-size:12px;color:var(--text-muted)">@t.FechaCreacion.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@t.BodegaOrigenNombre</td>
+                        <td>@t.BodegaDestinoNombre</td>
+                        <td style="text-align:right;font-weight:600">@t.TotalProductos</td>
+                        <td style="font-size:12px;color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                            @(t.Observacion ?? "—")
+                        </td>
+                        <td style="font-size:12px">@t.UsuarioNombre</td>
+                        <td style="text-align:center">
+                            <button class="btn btn-sm btn-secondary"
+                                    @onclick="() => ToggleDetalle(t.Id)">
+                                @(_detalleAbierto == t.Id ? "▲" : "▼")
+                            </button>
+                        </td>
+                    </tr>
+
+                    @if (_detalleAbierto == t.Id)
+                    {
+                        <tr>
+                            <td colspan="8" style="padding:0;background:var(--surface-2)">
+                                @if (_cargandoDetalle)
+                                {
+                                    <div style="padding:12px;text-align:center;color:var(--text-muted)">Cargando detalle...</div>
+                                }
+                                else if (_detalle.Any())
+                                {
+                                    <table style="width:100%;margin:0">
+                                        <thead>
+                                            <tr style="background:var(--surface-3)">
+                                                <th style="padding:6px 12px">Código</th>
+                                                <th style="padding:6px 12px">Producto</th>
+                                                <th style="padding:6px 12px;text-align:right">Cantidad</th>
+                                                <th style="padding:6px 12px">Unidad</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var d in _detalle)
+                                            {
+                                                <tr>
+                                                    <td style="padding:5px 12px;font-size:12px;color:var(--text-muted)">@d.ProductoCodigo</td>
+                                                    <td style="padding:5px 12px">@d.ProductoNombre</td>
+                                                    <td style="padding:5px 12px;text-align:right;font-weight:600">@d.Cantidad.ToString("N2")</td>
+                                                    <td style="padding:5px 12px;font-size:12px;color:var(--text-muted)">@d.UnidadAbreviatura</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                }
+                                else
+                                {
+                                    <div style="padding:12px;text-align:center;color:var(--text-muted)">Sin detalle.</div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                @if (!_lista.Any() && !_cargando)
+                {
+                    <tr>
+                        <td colspan="8" style="text-align:center;padding:32px;color:var(--text-muted)">
+                            Seleccione un período y presione Consultar.
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_cargando)
+    {
+        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+    }
+</div>
+
+@code {
+    private List<Transferencia>       _todas    = new();
+    private List<Transferencia>       _lista    = new();
+    private List<DetalleTransferencia> _detalle = new();
+    private List<Sucursal>  _sucursales      = new();
+    private List<Bodega>    _bodegas         = new();
+    private List<Bodega>    _bodegasFiltradas = new();
+
+    private DateTime _desde       = DateTime.Today.AddMonths(-1);
+    private DateTime _hasta       = DateTime.Today;
+    private int      _sucursalId;
+    private int      _bodegaFiltro;
+    private int      _detalleAbierto;
+    private bool     _cargando;
+    private bool     _cargandoDetalle;
+    private string   _error = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ts = SucursalSvc.GetAllAsync();
+        var tb = BodegaSvc.GetAllAsync();
+        await Task.WhenAll(ts, tb);
+
+        if (ts.Result.IsSuccess) _sucursales       = ts.Result.Data!.Where(s => s.Activo).ToList();
+        if (tb.Result.IsSuccess) { _bodegas = tb.Result.Data!; _bodegasFiltradas = _bodegas; }
+    }
+
+    private void OnSucursalChanged(ChangeEventArgs e)
+    {
+        _sucursalId       = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        _bodegaFiltro     = 0;
+        _bodegasFiltradas = _sucursalId == 0
+            ? _bodegas
+            : _bodegas.Where(b => b.SucursalId == _sucursalId).ToList();
+    }
+
+    private async Task Aplicar()
+    {
+        _cargando = true; _error = string.Empty; _detalleAbierto = 0; _detalle = new();
+        StateHasChanged();
+
+        var r = await TransferenciaSvc.GetAllAsync();
+        _cargando = false;
+
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error al cargar."; return; }
+
+        _todas = r.Data!;
+
+        // Filtrar por fechas
+        _lista = _todas
+            .Where(t => t.FechaCreacion.Date >= _desde.Date && t.FechaCreacion.Date <= _hasta.Date)
+            .ToList();
+
+        // Filtrar por bodega/sucursal
+        if (_bodegaFiltro > 0)
+        {
+            _lista = _lista.Where(t => t.BodegaOrigenId == _bodegaFiltro || t.BodegaDestinoId == _bodegaFiltro).ToList();
+        }
+        else if (_sucursalId > 0)
+        {
+            var bodegasEnSucursal = _bodegas.Where(b => b.SucursalId == _sucursalId).Select(b => b.Id).ToHashSet();
+            _lista = _lista.Where(t => bodegasEnSucursal.Contains(t.BodegaOrigenId) || bodegasEnSucursal.Contains(t.BodegaDestinoId)).ToList();
+        }
+    }
+
+    private async Task ToggleDetalle(int transferenciaId)
+    {
+        if (_detalleAbierto == transferenciaId)
+        {
+            _detalleAbierto = 0;
+            _detalle        = new();
+            return;
+        }
+
+        _detalleAbierto  = transferenciaId;
+        _cargandoDetalle = true;
+        _detalle         = new();
+        StateHasChanged();
+
+        var r = await TransferenciaSvc.GetDetalleAsync(transferenciaId);
+        _cargandoDetalle = false;
+        if (r.IsSuccess) _detalle = r.Data!;
+    }
+}

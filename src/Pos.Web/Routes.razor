@@ -1,0 +1,12 @@
+@using Pos.Web.Components.Layout
+
+<Router AppAssembly="typeof(Program).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>No encontrado</PageTitle>
+        <div style="padding:40px;color:#E2EEFF">Página no encontrada.</div>
+    </NotFound>
+</Router>

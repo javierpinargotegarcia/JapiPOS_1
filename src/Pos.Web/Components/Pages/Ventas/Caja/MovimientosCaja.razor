@@ -1,0 +1,277 @@
+@page "/caja/movimientos"
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@inject SesionCajaService CajaSvc
+@inject ExcelExportService ExcelSvc
+
+<PageTitle>Movimientos de Caja</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">💵 Movimientos de Caja</div>
+        <div class="page-subtitle">Ingresos y egresos por sesión de caja</div>
+    </div>
+    <button class="btn btn-secondary" @onclick="ExportarExcel" disabled="@(!_movimientos.Any())">📥 Excel</button>
+</div>
+
+<div class="filters-bar">
+    <span class="filter-label">Desde:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_desde" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Hasta:</span>
+    <input type="date" class="form-control" style="width:140px" @bind="_hasta" @bind:format="yyyy-MM-dd" />
+    <span class="filter-label">Usuario:</span>
+    <select class="form-control" style="width:160px" @bind="_usuarioFiltro">
+        <option value="">Todos</option>
+        @foreach (var u in _usuarios)
+        {
+            <option value="@u">@u</option>
+        }
+    </select>
+    <span class="filter-label">Tipo:</span>
+    <select class="form-control" style="width:140px" @bind="_tipoFiltro">
+        <option value="">Todos</option>
+        <option value="VENTA">Venta</option>
+        <option value="INGRESO">Ingreso</option>
+        <option value="EGRESO">Egreso</option>
+    </select>
+    <button class="btn btn-primary btn-sm" @onclick="Consultar">🔍 Consultar</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+@if (_cargando)
+{
+    <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+}
+
+@if (_movimientos.Any())
+{
+    var totalIngresos = _movimientos.Where(m => m.Tipo != "EGRESO").Sum(m => m.Monto);
+    var totalEgresos  = _movimientos.Where(m => m.Tipo == "EGRESO").Sum(m => m.Monto);
+    var saldo         = totalIngresos - totalEgresos;
+
+    <!-- KPIs -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px">
+        <div style="background:linear-gradient(135deg,#004d3d,#00C9A7);border-radius:10px;padding:16px 18px;color:#fff">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;opacity:.8;margin-bottom:4px">📥 Total Ingresos</div>
+            <div style="font-size:22px;font-weight:800">$@totalIngresos.ToString("N2")</div>
+            <div style="font-size:11px;opacity:.7">@_movimientos.Count(m => m.Tipo != "EGRESO") movimientos</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#7c1d24,#e53935);border-radius:10px;padding:16px 18px;color:#fff">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;opacity:.8;margin-bottom:4px">📤 Total Egresos</div>
+            <div style="font-size:22px;font-weight:800">$@totalEgresos.ToString("N2")</div>
+            <div style="font-size:11px;opacity:.7">@_movimientos.Count(m => m.Tipo == "EGRESO") movimientos</div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--primary);margin-bottom:4px">💰 Saldo Neto</div>
+            <div style="font-size:22px;font-weight:800;color:@(saldo >= 0 ? "var(--success)" : "var(--danger)")">
+                @(saldo >= 0 ? "+" : "")$@saldo.ToString("N2")
+            </div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--secondary);margin-bottom:4px">🧾 Total Movimientos</div>
+            <div style="font-size:32px;font-weight:800">@_movimientos.Count</div>
+        </div>
+    </div>
+
+    <!-- Gráfico por tipo -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+        <div class="card" style="padding:16px">
+            <div style="font-weight:700;font-size:13px;margin-bottom:10px">📊 Por Tipo de Movimiento</div>
+            @foreach (var g in _movimientos.GroupBy(m => m.Tipo).OrderByDescending(g => g.Sum(m => m.Monto)))
+            {
+                var tot = g.Sum(m => m.Monto);
+                var max = _movimientos.GroupBy(m => m.Tipo).Max(x => x.Sum(m => m.Monto));
+                var pct = max > 0 ? (double)(tot / max * 100) : 0;
+                var color = g.Key == "EGRESO" ? "var(--danger)" : g.Key == "VENTA" ? "var(--primary)" : "var(--success)";
+                <div style="margin-bottom:10px">
+                    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+                        <span style="font-weight:600">@g.Key</span>
+                        <span style="font-weight:700;color:@color">$@tot.ToString("N2") <span style="color:var(--text-muted);font-weight:400">(@g.Count())</span></span>
+                    </div>
+                    <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden">
+                        <div style="width:@(pct.ToString("F1"))%;height:100%;background:@color;border-radius:4px"></div>
+                    </div>
+                </div>
+            }
+        </div>
+        <div class="card" style="padding:16px">
+            <div style="font-weight:700;font-size:13px;margin-bottom:10px">💳 Por Forma de Pago</div>
+            @foreach (var g in _movimientos.GroupBy(m => m.FormaPago).OrderByDescending(g => g.Sum(m => m.Monto)))
+            {
+                var tot = g.Sum(m => m.Monto);
+                var max = _movimientos.GroupBy(m => m.FormaPago).Max(x => x.Sum(m => m.Monto));
+                var pct = max > 0 ? (double)(tot / max * 100) : 0;
+                <div style="margin-bottom:10px">
+                    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+                        <span style="font-weight:600">@g.Key</span>
+                        <span style="font-weight:700;color:var(--primary)">$@tot.ToString("N2")</span>
+                    </div>
+                    <div style="background:var(--bg);border-radius:4px;height:8px;overflow:hidden">
+                        <div style="width:@(pct.ToString("F1"))%;height:100%;background:var(--primary);border-radius:4px"></div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Sesiones con movimientos -->
+    @foreach (var sesion in _sesiones.Where(s => _movimientosPorSesion.ContainsKey(s.Id)).OrderByDescending(s => s.FechaApertura))
+    {
+        var movsSesion = _movimientosPorSesion[sesion.Id];
+        var abierto = _sesionesAbiertas.Contains(sesion.Id);
+        var totalSesion = movsSesion.Where(m => m.Tipo != "EGRESO").Sum(m => m.Monto)
+                        - movsSesion.Where(m => m.Tipo == "EGRESO").Sum(m => m.Monto);
+
+        <div class="card" style="padding:0;margin-bottom:12px;overflow:hidden">
+            <div style="padding:10px 16px;background:var(--surface-alt);display:flex;align-items:center;justify-content:space-between;cursor:pointer"
+                 @onclick="() => ToggleSesion(sesion.Id)">
+                <div style="display:flex;align-items:center;gap:12px">
+                    <span style="font-size:13px;transition:transform .2s;display:inline-block;transform:@(abierto ? "rotate(90deg)" : "rotate(0)")">▶</span>
+                    <div>
+                        <div style="font-weight:700;font-size:13px">@sesion.UsuarioNombre</div>
+                        <div style="font-size:11px;color:var(--text-muted)">
+                            @sesion.FechaApertura.ToString("dd/MM/yyyy HH:mm")
+                            · @(string.IsNullOrEmpty(sesion.TerminalNombre) ? sesion.BodegaNombre : sesion.TerminalNombre)
+                            @if (!string.IsNullOrEmpty(sesion.SucursalNombre))
+                            { <span> · @sesion.SucursalNombre</span> }
+                        </div>
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:16px">
+                    <span style="font-size:12px;color:var(--text-muted)">@movsSesion.Count mov.</span>
+                    <span style="font-weight:700;color:@(totalSesion >= 0 ? "var(--success)" : "var(--danger)")">
+                        $@totalSesion.ToString("N2")
+                    </span>
+                </div>
+            </div>
+            @if (abierto)
+            {
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Tipo</th>
+                                <th>Forma Pago</th>
+                                <th>Concepto</th>
+                                <th>Factura</th>
+                                <th style="text-align:right">Monto</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var m in movsSesion.OrderBy(m => m.FechaCreacion))
+                            {
+                                <tr>
+                                    <td style="font-size:12px">@m.FechaCreacion.ToString("dd/MM/yy HH:mm")</td>
+                                    <td>
+                                        <span class="badge @(m.Tipo == "EGRESO" ? "badge-danger" : m.Tipo == "VENTA" ? "badge-primary" : "badge-success")">
+                                            @m.Tipo
+                                        </span>
+                                    </td>
+                                    <td style="font-size:12px">@m.FormaPago</td>
+                                    <td style="font-size:12px;color:var(--text-muted)">@m.Concepto</td>
+                                    <td style="font-size:12px;color:var(--text-muted)">@(m.FacturaNumero ?? "—")</td>
+                                    <td style="text-align:right;font-weight:700;color:@(m.Tipo == "EGRESO" ? "var(--danger)" : "var(--success)")">
+                                        @(m.Tipo == "EGRESO" ? "-" : "+")$@m.Monto.ToString("N2")
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+}
+else if (!_cargando)
+{
+    <div class="card" style="padding:48px;text-align:center;color:var(--text-muted)">
+        <div style="font-size:40px;margin-bottom:12px">💵</div>
+        Seleccione un período y presione <strong>Consultar</strong>.
+    </div>
+}
+
+@code {
+    private DateTime _desde        = DateTime.Today.AddDays(-7);
+    private DateTime _hasta        = DateTime.Today;
+    private string   _usuarioFiltro = "";
+    private string   _tipoFiltro    = "";
+    private bool     _cargando;
+    private string   _error        = string.Empty;
+
+    private List<SesionCaja>  _sesiones  = new();
+    private List<string>      _usuarios  = new();
+    private List<MovimientoCaja> _movimientos = new();
+    private Dictionary<int, List<MovimientoCaja>> _movimientosPorSesion = new();
+    private HashSet<int> _sesionesAbiertas = new();
+
+    private void ToggleSesion(int id)
+    {
+        if (!_sesionesAbiertas.Remove(id))
+            _sesionesAbiertas.Add(id);
+    }
+
+    private async Task Consultar()
+    {
+        _cargando = true; _error = string.Empty;
+        _movimientos = new(); _movimientosPorSesion = new(); _sesionesAbiertas = new();
+        StateHasChanged();
+
+        var r = await CajaSvc.GetHistorialAsync(_desde, _hasta);
+        if (!r.IsSuccess) { _error = r.ErrorMessage ?? "Error."; _cargando = false; return; }
+
+        _sesiones = r.Data!
+            .Where(s => string.IsNullOrEmpty(_usuarioFiltro) || s.UsuarioNombre == _usuarioFiltro)
+            .OrderByDescending(s => s.FechaApertura)
+            .ToList();
+
+        _usuarios = r.Data!.Select(s => s.UsuarioNombre).Distinct().OrderBy(x => x).ToList();
+
+        // Cargar movimientos de cada sesión en paralelo
+        var tareas = _sesiones.Select(s => CajaSvc.GetMovimientosAsync(s.Id)).ToList();
+        await Task.WhenAll(tareas);
+
+        for (int i = 0; i < _sesiones.Count; i++)
+        {
+            var res = await tareas[i];
+            if (res.IsSuccess && res.Data!.Any())
+            {
+                var movsFiltrados = res.Data!
+                    .Where(m => string.IsNullOrEmpty(_tipoFiltro) || m.Tipo == _tipoFiltro)
+                    .ToList();
+                if (movsFiltrados.Any())
+                    _movimientosPorSesion[_sesiones[i].Id] = movsFiltrados;
+            }
+        }
+
+        _movimientos = _movimientosPorSesion.Values.SelectMany(x => x).ToList();
+        _cargando = false;
+    }
+
+    private async Task ExportarExcel()
+    {
+        var filas = _sesiones
+            .Where(s => _movimientosPorSesion.ContainsKey(s.Id))
+            .SelectMany(s => _movimientosPorSesion[s.Id].Select(m => (Sesion: s, Mov: m)))
+            .OrderBy(x => x.Mov.FechaCreacion)
+            .ToList();
+
+        await ExcelSvc.ExportarAsync($"movimientos_caja_{DateTime.Today:yyyyMMdd}.xlsx",
+            "Movimientos de Caja", filas,
+            new ExcelColumna<(SesionCaja Sesion, MovimientoCaja Mov)>[]
+            {
+                new("Fecha",       x => x.Mov.FechaCreacion,  "dd/MM/yyyy HH:mm"),
+                new("Usuario",     x => x.Sesion.UsuarioNombre),
+                new("Terminal",    x => string.IsNullOrEmpty(x.Sesion.TerminalNombre) ? x.Sesion.BodegaNombre : x.Sesion.TerminalNombre),
+                new("Sucursal",    x => x.Sesion.SucursalNombre ?? "—"),
+                new("Tipo",        x => x.Mov.Tipo),
+                new("Forma Pago",  x => x.Mov.FormaPago),
+                new("Concepto",    x => x.Mov.Concepto),
+                new("Factura",     x => x.Mov.FacturaNumero ?? "—"),
+                new("Monto",       x => x.Mov.Monto, "#,##0.00"),
+            });
+    }
+}

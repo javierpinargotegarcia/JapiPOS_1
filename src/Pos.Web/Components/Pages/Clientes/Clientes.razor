@@ -1,0 +1,276 @@
+@page "/clientes"
+@inject ClienteService ClienteService
+@inject IPlanCuentasRepository PlanCuentasRepo
+
+<PageTitle>Clientes — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Clientes</div>
+        <div class="page-subtitle">Total: @clientes.Count clientes activos</div>
+    </div>
+    <button class="btn btn-primary" @onclick="Nuevo">+ Nuevo Cliente</button>
+</div>
+
+<div class="search-bar">
+    <input class="form-control" @bind="termino" @bind:event="oninput"
+           placeholder="Buscar por nombre, identificación o email…"
+           @onkeydown="OnBuscarKey" />
+    <button class="btn btn-secondary" @onclick="BuscarAsync">🔍</button>
+    <button class="btn btn-secondary" @onclick="CargarAsync">↺</button>
+</div>
+
+<div class="content-grid @(!panelVisible ? "no-panel" : "")">
+
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Identificación</th>
+                            <th>Nombre</th>
+                            <th>Email</th>
+                            <th>Teléfono</th>
+                            <th>Ciudad</th>
+                            <th>Categoría</th>
+                            <th>Crédito</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in clientes)
+                        {
+                            <tr class="@(seleccionado?.Id == c.Id ? "selected" : "")"
+                                @onclick="() => Seleccionar(c)">
+                                <td>@c.Identificacion</td>
+                                <td>@c.NombreCompleto</td>
+                                <td class="text-muted">@c.Email</td>
+                                <td>@c.Telefono</td>
+                                <td>@c.Ciudad</td>
+                                <td>
+                                    <span class="badge @(c.Categoria == "VIP" ? "badge-orange" : "badge-success")">
+                                        @c.Categoria
+                                    </span>
+                                </td>
+                                <td>@c.LimiteCredito.ToString("C2")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (panelVisible)
+    {
+        <div class="side-panel">
+            <div class="card">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(esNuevo ? "Nuevo Cliente" : "Editar Cliente")</div>
+
+                    <div class="form-row">
+                        <div>
+                            <label class="form-label">Tipo ID</label>
+                            <select class="form-control" @bind="fTipoId">
+                                <option value="CF">CF — Consumidor Final</option>
+                                <option value="CED">CED — Cédula</option>
+                                <option value="RUC">RUC</option>
+                                <option value="PAS">PAS — Pasaporte</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label">Identificación</label>
+                            <input class="form-control" @bind="fIdentificacion" />
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Nombre Completo</label>
+                        <input class="form-control" @bind="fNombre" />
+                    </div>
+
+                    <div class="form-row">
+                        <div>
+                            <label class="form-label">Email</label>
+                            <input class="form-control" type="email" @bind="fEmail" />
+                        </div>
+                        <div>
+                            <label class="form-label">Teléfono</label>
+                            <input class="form-control" @bind="fTelefono" />
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Dirección</label>
+                        <input class="form-control" @bind="fDireccion" />
+                    </div>
+
+                    <div class="form-row">
+                        <div>
+                            <label class="form-label">Ciudad</label>
+                            <input class="form-control" @bind="fCiudad" />
+                        </div>
+                        <div>
+                            <label class="form-label">Categoría</label>
+                            <select class="form-control" @bind="fCategoria">
+                                <option value="REGULAR">REGULAR</option>
+                                <option value="VIP">VIP</option>
+                                <option value="MAYORISTA">MAYORISTA</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-bottom:20px">
+                        <label class="form-label">Límite de Crédito</label>
+                        <input class="form-control" type="number" step="0.01" @bind="fLimiteCredito" />
+                    </div>
+
+                    <!-- CUENTA CONTABLE -->
+                    <div style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:16px">
+                        <label class="form-label">Cuenta Contable</label>
+                        <select class="form-control" @bind="_fCuentaIdStr">
+                            <option value="">— Sin cuenta vinculada —</option>
+                            @foreach (var c in _cuentas)
+                            {
+                                <option value="@c.Id">@c.Codigo — @c.Nombre</option>
+                            }
+                        </select>
+                        @if (!string.IsNullOrEmpty(_fCuentaIdStr))
+                        {
+                            var sel = _cuentas.FirstOrDefault(c => c.Id.ToString() == _fCuentaIdStr);
+                            @if (sel != null)
+                            {
+                                <div style="font-size:11px;color:var(--text-muted);margin-top:4px">
+                                    Tipo: <strong>@sel.Tipo</strong> &nbsp;·&nbsp; Naturaleza: <strong>@sel.Naturaleza</strong>
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert-danger">@errorMsg</div>
+                    }
+
+                    <div style="display:flex;gap:8px">
+                        <button class="btn btn-primary" @onclick="GuardarAsync" disabled="@cargando">💾 Guardar</button>
+                        @if (!esNuevo)
+                        {
+                            <button class="btn btn-danger" @onclick="EliminarAsync" disabled="@cargando">🗑 Eliminar</button>
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (cargando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<Cliente> clientes    = new();
+    private Cliente?      seleccionado;
+    private string        termino     = "";
+    private bool          panelVisible, esNuevo, cargando;
+    private string        errorMsg    = "";
+
+    private int     fId;
+    private string  fIdentificacion = "", fTipoId = "CF", fNombre = "";
+    private string  fEmail = "", fTelefono = "";
+    private string  fDireccion = "", fCiudad = "", fCategoria = "REGULAR";
+    private decimal fLimiteCredito;
+
+    // Cuenta contable
+    private string _fCuentaIdStr = "";
+    private List<CuentaContable> _cuentas = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarAsync();
+        var rc = await PlanCuentasRepo.GetAllAsync(activo: true);
+        _cuentas = rc;
+    }
+
+    private async Task CargarAsync()
+    {
+        var r = await ClienteService.GetAllAsync();
+        if (r.IsSuccess) clientes = r.Data!;
+    }
+
+    private async Task BuscarAsync()
+    {
+        if (string.IsNullOrWhiteSpace(termino)) { await CargarAsync(); return; }
+        var r = await ClienteService.SearchAsync(termino);
+        if (r.IsSuccess) clientes = r.Data!;
+    }
+
+    private async Task OnBuscarKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await BuscarAsync();
+    }
+
+    private void Seleccionar(Cliente c)
+    {
+        seleccionado = c; esNuevo = false; panelVisible = true; errorMsg = "";
+        fId = c.Id; fIdentificacion = c.Identificacion; fTipoId = c.TipoIdentificacion;
+        fNombre = c.NombreCompleto;
+        fEmail = c.Email ?? ""; fTelefono = c.Telefono ?? "";
+        fDireccion = c.Direccion ?? ""; fCiudad = c.Ciudad ?? "";
+        fCategoria = c.Categoria; fLimiteCredito = c.LimiteCredito;
+        _fCuentaIdStr = c.CuentaContableId?.ToString() ?? "";
+    }
+
+    private void Nuevo()
+    {
+        seleccionado = null; esNuevo = true; panelVisible = true; errorMsg = "";
+        fId = 0; fIdentificacion = ""; fTipoId = "CF"; fNombre = "";
+        fEmail = ""; fTelefono = "";
+        fDireccion = ""; fCiudad = ""; fCategoria = "REGULAR"; fLimiteCredito = 0;
+        _fCuentaIdStr = "";
+    }
+
+    private async Task GuardarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var c = new Cliente
+        {
+            Id = fId, Identificacion = fIdentificacion.Trim(),
+            TipoIdentificacion = fTipoId, NombreCompleto = fNombre.Trim(),
+            Email = fEmail, Telefono = fTelefono,
+            Direccion = fDireccion, Ciudad = fCiudad,
+            Categoria = fCategoria, LimiteCredito = fLimiteCredito, Activo = true,
+            CuentaContableId = string.IsNullOrEmpty(_fCuentaIdStr) ? null : int.Parse(_fCuentaIdStr)
+        };
+        if (esNuevo)
+        {
+            var rc = await ClienteService.CrearAsync(c);
+            cargando = false;
+            if (!rc.IsSuccess) { errorMsg = rc.ErrorMessage ?? "Error al guardar."; return; }
+        }
+        else
+        {
+            var ru = await ClienteService.ActualizarAsync(c);
+            cargando = false;
+            if (!ru.IsSuccess) { errorMsg = ru.ErrorMessage ?? "Error al guardar."; return; }
+        }
+
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private async Task EliminarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var r = await ClienteService.EliminarAsync(fId);
+        cargando = false;
+        if (!r.IsSuccess) { errorMsg = r.ErrorMessage ?? "Error al eliminar."; return; }
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private void Cancelar() { panelVisible = false; seleccionado = null; }
+}

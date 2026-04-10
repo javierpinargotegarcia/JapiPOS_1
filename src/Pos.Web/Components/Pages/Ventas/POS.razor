@@ -1,0 +1,666 @@
+@page "/ventas/pos"
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Clientes.Application.Services
+@using global::Clientes.Domain.Clientes
+@using global::Ventas.Domain.Ventas
+@using global::Ventas.Application.Services
+@inject FacturaService FacturaSvc
+@inject ProductoService ProductoSvc
+@inject BodegaService BodegaSvc
+@inject SesionCajaService CajaSvc
+@inject ClienteService ClienteSvc
+@inject SucursalService SucursalSvc
+@inject Pos.Web.Core.SessionContext Session
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>Punto de Venta</PageTitle>
+
+@if (_cargando)
+{
+    <div class="page-header"><h2>Punto de Venta (POS)</h2></div>
+    <div class="card" style="padding:32px;text-align:center">Cargando...</div>
+}
+else if (_sesion == null)
+{
+    <div class="page-header"><h2>Punto de Venta (POS)</h2></div>
+    <div class="card" style="padding:48px;text-align:center;max-width:480px;margin:40px auto">
+        <div style="font-size:48px;margin-bottom:16px">🏪</div>
+        <div style="font-size:20px;font-weight:600;margin-bottom:8px">No hay caja abierta</div>
+        <div style="color:var(--text-muted);margin-bottom:24px">
+            Debe abrir una sesión de caja antes de operar en el punto de venta.
+        </div>
+        <a href="/ventas/caja" class="btn btn-primary">Abrir Caja</a>
+    </div>
+}
+else
+{
+    <!-- POS activo -->
+    <div class="page-header">
+        <div>
+            <h2>Punto de Venta</h2>
+            <small style="color:var(--text-muted)">
+                @(_sesion.TerminalNombre != null && _sesion.TerminalNombre != "" ? _sesion.TerminalNombre : (_sesion.BodegaNombre ?? "General"))
+                @if (!string.IsNullOrEmpty(_sesion.SucursalNombre))
+                { <span> · @_sesion.SucursalNombre</span> }
+                · Apertura: @_sesion.FechaApertura.ToString("dd/MM HH:mm")
+            </small>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+            <!-- Mejora 3: Fecha y hora en tiempo real -->
+            <div style="text-align:right;font-size:13px;line-height:1.3">
+                <div style="font-weight:700;color:var(--primary)">@_horaActual.Split(' ')[1]</div>
+                <div style="color:var(--text-muted);font-size:11px">@_horaActual.Split(' ')[0]</div>
+            </div>
+            <a href="/ventas/pos/mobile" target="_blank" rel="noopener"
+               class="btn btn-secondary btn-sm" style="gap:6px;text-decoration:none">
+                📱 Vista Móvil
+            </a>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_msg))
+    {
+        <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+    }
+
+    <div style="display:grid;grid-template-columns:60% 40%;gap:16px">
+        <!-- COLUMNA IZQUIERDA: Busqueda + carrito -->
+        <div>
+            <!-- Búsqueda de cliente -->
+            <div class="card mb-2">
+                <div class="card-body" style="padding:12px">
+                    <div class="form-group mb-0">
+                        <label style="font-size:12px;font-weight:600">Cliente</label>
+                        <input class="form-control form-control-sm" placeholder="Buscar cliente (mín. 2 caracteres)..."
+                               @bind="_busquedaCliente" @oninput="BuscarCliente" />
+                        @if (_clientesBusq.Count > 0)
+                        {
+                            <div class="search-popup" style="width:100%">
+                                @foreach (var c in _clientesBusq)
+                                {
+                                    var cc = c;
+                                    <div class="search-popup-item" @onclick="() => SeleccionarCliente(cc)">
+                                        <span class="search-popup-code">@cc.Identificacion</span>
+                                        @cc.NombreCompleto
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @if (_clienteSeleccionado != null)
+                        {
+                            var disponible = _clienteSeleccionado.LimiteCredito - _clienteSeleccionado.SaldoDeudor;
+                            <div style="margin-top:4px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px">
+                                <small style="color:var(--success);font-weight:600">✔ @_clienteSeleccionado.NombreCompleto</small>
+                                @if (_clienteSeleccionado.LimiteCredito > 0)
+                                {
+                                    <div style="display:flex;gap:10px;font-size:11px">
+                                        <span style="color:var(--text-muted)">Saldo: <strong style="color:var(--danger)">$@_clienteSeleccionado.SaldoDeudor.ToString("N2")</strong></span>
+                                        <span style="color:var(--text-muted)">Cupo: <strong>$@_clienteSeleccionado.LimiteCredito.ToString("N2")</strong></span>
+                                        <span style="color:var(--text-muted)">Disponible: <strong style="color:@(disponible <= 0 ? "var(--danger)" : "var(--success)")">$@disponible.ToString("N2")</strong></span>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Búsqueda de producto -->
+            <div class="card mb-2">
+                <div class="card-body" style="padding:12px">
+                    <div class="form-group mb-0">
+                        <label style="font-size:12px;font-weight:600">Buscar producto</label>
+                        <input id="pos-busq" class="form-control"
+                               placeholder="Código, nombre o código de barras..."
+                               value="@_busquedaProd"
+                               @oninput="BuscarProducto"
+                               @onkeydown="OnBusquedaKeyDown"
+                               autocomplete="off" />
+                        @if (_productosBusq.Count > 0)
+                        {
+                            <div class="search-popup" style="width:100%">
+                                @foreach (var p in _productosBusq)
+                                {
+                                    var pp = p;
+                                    <div class="search-popup-item" @onclick="() => AgregarProducto(pp)">
+                                        <span class="search-popup-code">@pp.Codigo — @pp.Nombre</span>
+                                        <span class="search-popup-meta">
+                                            Stock: <strong style="color:@(pp.StockActual>0?"var(--success)":"var(--danger)")">@pp.StockActual.ToString("N0")</strong>
+                                            &nbsp;·&nbsp; $@pp.PrecioVenta.ToString("N2")
+                                        </span>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Carrito: tabla en escritorio, tarjetas en móvil -->
+            <div class="card">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+                    <strong>Carrito (@_carrito.Count productos)</strong>
+                    @if (_carrito.Count > 0)
+                    {
+                        <strong style="color:var(--success)">$@CalcularTotal().ToString("N2")</strong>
+                    }
+                </div>
+
+                <!-- Tabla escritorio -->
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Producto</th>
+                                <th style="width:64px;text-align:right">Stock</th>
+                                <th style="width:90px;text-align:right">Cant.</th>
+                                <th style="width:90px;text-align:right">Precio</th>
+                                <th style="width:80px;text-align:right">Desc%</th>
+                                <th style="width:90px;text-align:right">Total</th>
+                                <th style="width:36px"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _carrito)
+                            {
+                                var ii = item;
+                                <tr>
+                                    <td>
+                                        <div style="font-size:13px">@item.ProductoNombre</div>
+                                        <small style="color:var(--text-muted)">@item.ProductoCodigo</small>
+                                    </td>
+                                    <td style="text-align:right;font-size:12px;color:var(--text-muted)">
+                                        @(_stockMap.TryGetValue(item.ProductoId, out var stk) ? stk.ToString("N0") : "—")
+                                    </td>
+                                    <td style="text-align:right">
+                                        <input type="number" class="form-control pos-cant"
+                                               style="width:80px;text-align:right" min="0.001" step="0.001"
+                                               value="@item.Cantidad"
+                                               @onchange="e => CambiarCantidad(ii, e)"
+                                               @onkeydown="OnCantidadKeyDown" />
+                                    </td>
+                                    <td style="text-align:right;font-weight:600">$@item.PrecioUnitario.ToString("N2")</td>
+                                    <td style="text-align:right">
+                                        <input type="number" class="form-control"
+                                               style="width:70px;text-align:right" min="0" max="100" step="1"
+                                               value="@item.PorcentajeDescuento"
+                                               @onchange="e => CambiarDescuento(ii, e)" />
+                                    </td>
+                                    <td style="text-align:right;font-weight:700">$@CalcularTotalLinea(item).ToString("N2")</td>
+                                    <td>
+                                        <button class="btn btn-sm btn-danger" @onclick="() => QuitarDelCarrito(ii)">✕</button>
+                                    </td>
+                                </tr>
+                            }
+                            @if (_carrito.Count == 0)
+                            {
+                                <tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px">
+                                    Busque y seleccione productos para agregarlos al carrito.
+                                </td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- COLUMNA DERECHA: Pago -->
+        <div>
+            <div class="card">
+                <div class="card-header"><strong>Resumen y Cobro</strong></div>
+                <div class="card-body">
+                    <!-- Totales -->
+                    <div style="background:var(--bg-hover);border-radius:8px;padding:12px;margin-bottom:16px">
+                        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                            <span class="text-muted">Subtotal:</span>
+                            <span>$@CalcularSubtotal().ToString("N2")</span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                            <span class="text-muted">Descuento:</span>
+                            <span>-$@CalcularDescuento().ToString("N2")</span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                            <span class="text-muted">IVA (@(_ivaDefault)%):</span>
+                            <span>$@CalcularImpuesto().ToString("N2")</span>
+                        </div>
+                        <hr style="margin:8px 0" />
+                        <div style="display:flex;justify-content:space-between;font-size:22px;font-weight:700">
+                            <span>TOTAL:</span>
+                            <span style="color:var(--primary)">$@CalcularTotal().ToString("N2")</span>
+                        </div>
+                    </div>
+
+                    <!-- Forma de pago -->
+                    <div class="form-group">
+                        <label>Forma de pago</label>
+                        <select class="form-control" @bind="_formaPago">
+                            <option value="EFECTIVO">EFECTIVO</option>
+                            <option value="TARJETA">TARJETA</option>
+                            <option value="TRANSFERENCIA">TRANSFERENCIA</option>
+                        </select>
+                    </div>
+
+                    <!-- Monto pagado -->
+                    <div class="form-group">
+                        <label>Monto recibido ($)</label>
+                        <input class="form-control" type="number" min="0" step="0.01"
+                               @bind="_montoPagado" @oninput="StateHasChanged" />
+                    </div>
+
+                    <!-- Mejora 2: Vuelto prominente en tiempo real -->
+                    @if (_formaPago == "EFECTIVO")
+                    {
+                        var cambio = _montoPagado - CalcularTotal();
+                        var alcanza = _montoPagado >= CalcularTotal() && _montoPagado > 0;
+                        var falta   = CalcularTotal() - _montoPagado;
+                        <div style="border-radius:10px;padding:14px 16px;margin-bottom:12px;text-align:center;
+                                    background:@(alcanza ? "linear-gradient(135deg,#1a5c2e,#28a745)" : _montoPagado > 0 ? "linear-gradient(135deg,#7c1d24,#dc3545)" : "var(--surface-alt)");
+                                    border:2px solid @(alcanza ? "#28a745" : _montoPagado > 0 ? "#dc3545" : "var(--border)")">
+                            @if (_montoPagado <= 0)
+                            {
+                                <div style="color:var(--text-muted);font-size:12px">Ingrese monto recibido</div>
+                            }
+                            else if (alcanza)
+                            {
+                                <div style="color:rgba(255,255,255,.8);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:1px">VUELTO</div>
+                                <div style="color:#fff;font-size:32px;font-weight:800;line-height:1.1">$@cambio.ToString("N2")</div>
+                            }
+                            else
+                            {
+                                <div style="color:rgba(255,255,255,.8);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:1px">FALTA</div>
+                                <div style="color:#fff;font-size:32px;font-weight:800;line-height:1.1">$@falta.ToString("N2")</div>
+                            }
+                        </div>
+                    }
+
+                    <!-- Sucursal emisora -->
+                    <div class="form-group">
+                        <label>Sucursal emisora</label>
+                        <select class="form-control" value="@_sucursalId" @onchange="OnSucursalChanged">
+                            <option value="0">— Sin sucursal (FAC-XXXXX) —</option>
+                            @foreach (var s in _sucursales)
+                            {
+                                <option value="@s.Id">@s.CodigoEstablecimiento-@s.PuntoEmision · @s.Nombre</option>
+                            }
+                        </select>
+                        @if (_avisoCambioSucursal)
+                        {
+                            <div style="background:#fff3cd;border:1px solid #ffc107;border-radius:4px;padding:6px 10px;margin-top:6px;font-size:12px;color:#856404">
+                                ⚠️ Cambiando a <strong>@_sucursalNombre</strong>. El número de factura y los datos del emisor (RUC / razón social) cambiarán a los de esta sucursal.
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Bodega (auto desde sucursal; solo editable si sucursal no tiene bodega asignada) -->
+                    @{
+                        var sucActual = _sucursales.FirstOrDefault(s => s.Id == _sucursalId);
+                        var bodegaAutoAsignada = sucActual?.BodegaPrincipalId.HasValue == true;
+                    }
+                    <div class="form-group">
+                        <label>Bodega</label>
+                        @if (bodegaAutoAsignada)
+                        {
+                            <input class="form-control" readonly
+                                   value="@(sucActual!.BodegaPrincipalNombre)" style="background:var(--bg-hover)" />
+                            <small style="color:var(--text-muted)">Asignada por la sucursal seleccionada.</small>
+                        }
+                        else
+                        {
+                            <select class="form-control" @bind="_bodegaId">
+                                <option value="0">-- Seleccione --</option>
+                                @foreach (var b in _bodegas)
+                                {
+                                    <option value="@b.Id">@b.Nombre</option>
+                                }
+                            </select>
+                        }
+                    </div>
+
+                    <!-- Botón cobrar -->
+                    <button class="btn btn-primary w-100"
+                            style="font-size:18px;padding:12px;margin-top:8px"
+                            @onclick="Cobrar"
+                            disabled="@(_cobrando || _carrito.Count == 0)">
+                        @if (_cobrando)
+                        {
+                            <span>Procesando...</span>
+                        }
+                        else
+                        {
+                            <span>COBRAR $@CalcularTotal().ToString("N2")</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .search-popup {
+        position: absolute; z-index: 1100; background: var(--surface);
+        border: 1px solid var(--border); border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(0,0,0,.3);
+        max-height: 280px; overflow-y: auto; width: 100%; margin-top: 2px;
+    }
+    .search-popup-item {
+        padding: 8px 12px; cursor: pointer; font-size: 13px;
+        border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px;
+    }
+    .search-popup-item:last-child { border-bottom: none; }
+    .search-popup-item:hover { background: var(--bg-hover); }
+    .search-popup-code { font-weight: 700; color: var(--primary); font-size: 12px; }
+    .search-popup-meta { font-size: 11px; color: var(--text-muted); }
+</style>
+
+<!-- MODAL: Venta exitosa -->
+@if (_mostrarExito)
+{
+    <div class="modal-overlay">
+        <div class="modal-box" style="max-width:380px;text-align:center" @onclick:stopPropagation="true">
+            <div style="font-size:56px;margin:16px 0">✅</div>
+            <div style="font-size:20px;font-weight:700;margin-bottom:8px">Venta registrada</div>
+            <div style="font-size:28px;font-weight:700;color:var(--primary);margin-bottom:4px">@_ultimoNumero</div>
+            <div style="color:var(--text-muted);margin-bottom:24px">Total cobrado: $@_ultimoTotal.ToString("N2")</div>
+            <button class="btn btn-primary w-100" @onclick="NuevaVenta">Nueva Venta</button>
+        </div>
+    </div>
+}
+
+@code {
+    // ======================================================
+    // ESTADO
+    // ======================================================
+    private bool _cargando = true;
+    private SesionCaja? _sesion;
+    private List<Producto>  _productosBusq = new();
+    private List<Cliente>   _clientesBusq  = new();
+    private List<Bodega>    _bodegas        = new();
+    private List<Sucursal>  _sucursales     = new();
+    private Cliente?        _clienteSeleccionado;
+
+    private List<DetalleFactura> _carrito = new();
+    private Dictionary<int, decimal> _stockMap = new();
+
+    private string  _busquedaProd    = string.Empty;
+    private string  _busquedaCliente = string.Empty;
+    private string  _formaPago       = "EFECTIVO";
+    private decimal _montoPagado     = 0;
+    private int     _bodegaId        = 0;
+    private decimal _ivaDefault      = 15;
+
+    // Sucursal emisora
+    private int    _sucursalId            = 0;
+    private string _sucursalNombre        = string.Empty;
+    private int    _sucursalIdPrincipal   = 0;  // guardamos la principal para detectar cambio
+    private bool   _avisoCambioSucursal;
+
+    private bool   _cobrando;
+    private bool   _mostrarExito;
+    private string _ultimoNumero = string.Empty;
+    private decimal _ultimoTotal  = 0;
+
+    private string _msg   = string.Empty;
+    private bool   _error;
+
+    // Mejora 3: reloj en tiempo real
+    private System.Threading.Timer? _timer;
+    private string _horaActual = DateTime.Now.ToString("dd/MM/yyyy HH:mm");
+
+    // ======================================================
+    // INIT
+    // ======================================================
+    protected override async Task OnInitializedAsync()
+    {
+        _cargando = true;
+        await Task.WhenAll(CargarSesion(), CargarBodegas(), CargarSucursales());
+        _cargando = false;
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Mejora 3: actualizar hora cada minuto
+            _timer = new System.Threading.Timer(_ =>
+            {
+                _horaActual = DateTime.Now.ToString("dd/MM/yyyy HH:mm");
+                InvokeAsync(StateHasChanged);
+            }, null, TimeSpan.FromSeconds(60 - DateTime.Now.Second), TimeSpan.FromMinutes(1));
+        }
+    }
+
+    public void Dispose() => _timer?.Dispose();
+
+    private async Task CargarSesion()
+    {
+        var r = await CajaSvc.GetSesionActivaAsync(Session.UsuarioId);
+        if (r.IsSuccess) _sesion = r.Data;
+    }
+
+    private async Task CargarBodegas()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    private async Task CargarSucursales()
+    {
+        var r = await SucursalSvc.GetAllAsync();
+        if (!r.IsSuccess) return;
+        _sucursales = r.Data!.Where(s => s.Activo).ToList();
+        var principal = _sucursales.FirstOrDefault(s => s.EsPrincipal) ?? _sucursales.FirstOrDefault();
+        if (principal != null)
+        {
+            _sucursalId          = principal.Id;
+            _sucursalNombre      = principal.Nombre;
+            _sucursalIdPrincipal = principal.Id;
+            if (principal.BodegaPrincipalId.HasValue)
+                _bodegaId = principal.BodegaPrincipalId.Value;
+        }
+    }
+
+    private void OnSucursalChanged(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var id)) return;
+        _sucursalId   = id;
+        var s = _sucursales.FirstOrDefault(x => x.Id == id);
+        _sucursalNombre = s?.Nombre ?? string.Empty;
+        // Auto-setear bodega desde BodegaPrincipalId de la sucursal
+        if (s?.BodegaPrincipalId.HasValue == true)
+            _bodegaId = s.BodegaPrincipalId.Value;
+        // Mostrar aviso solo si difiere de la principal
+        _avisoCambioSucursal = id != _sucursalIdPrincipal;
+    }
+
+    // ======================================================
+    // BÚSQUEDA
+    // ======================================================
+    private async Task BuscarProducto(ChangeEventArgs e)
+    {
+        _busquedaProd = e.Value?.ToString() ?? string.Empty;
+        if (_busquedaProd.Length < 2) { _productosBusq.Clear(); return; }
+
+        var r = await ProductoSvc.SearchAsync(_busquedaProd);
+        if (!r.IsSuccess) return;
+        _productosBusq = r.Data ?? new();
+
+        // Mejora 0b: coincidencia exacta por código → agregar de inmediato (escaneo de barras)
+        var exacto = _productosBusq.FirstOrDefault(p =>
+            p.Codigo.Equals(_busquedaProd.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (exacto != null)
+        {
+            await AgregarProducto(exacto);
+        }
+    }
+
+    private async Task BuscarCliente(ChangeEventArgs e)
+    {
+        _busquedaCliente = e.Value?.ToString() ?? string.Empty;
+        if (_busquedaCliente.Length < 2) { _clientesBusq.Clear(); return; }
+        var r = await ClienteSvc.SearchAsync(_busquedaCliente);
+        if (r.IsSuccess) _clientesBusq = r.Data ?? new();
+    }
+
+    private void SeleccionarCliente(Cliente c)
+    {
+        _clienteSeleccionado = c;
+        _busquedaCliente     = c.NombreCompleto;
+        _clientesBusq.Clear();
+    }
+
+    private async Task OnBusquedaKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { _productosBusq.Clear(); return; }
+        // Mejora 0a: Enter agrega el primer (o único) resultado
+        if (e.Key == "Enter" && _productosBusq.Count > 0)
+            await AgregarProducto(_productosBusq[0]);
+    }
+
+    // ======================================================
+    // CARRITO
+    // ======================================================
+    private async Task AgregarProducto(Producto p)
+    {
+        _productosBusq.Clear();
+        _busquedaProd = string.Empty;
+        if (!_stockMap.ContainsKey(p.Id)) _stockMap[p.Id] = p.StockActual;
+
+        var existente = _carrito.FirstOrDefault(x => x.ProductoId == p.Id);
+        if (existente != null)
+        {
+            existente.Cantidad += 1;
+        }
+        else
+        {
+            _carrito.Add(new DetalleFactura
+            {
+                ProductoId          = p.Id,
+                ProductoCodigo      = p.Codigo,
+                ProductoNombre      = p.Nombre,
+                Cantidad            = 1,
+                PrecioUnitario      = p.PrecioVenta,
+                CostoUnitario       = p.CostoPromedio > 0 ? p.CostoPromedio : p.PrecioCosto,
+                PorcentajeDescuento = 0,
+                PorcentajeImpuesto  = p.AplicaImpuesto ? p.PorcentajeImpuesto : 0
+            });
+        }
+
+        // Mejora 0c: foco automático al buscador tras agregar
+        await JS.InvokeVoidAsync("eval", "setTimeout(()=>document.getElementById('pos-busq')?.focus(),50)");
+    }
+
+    // Mejora 0d: Enter en campo de cantidad regresa foco al buscador
+    private async Task OnCantidadKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await JS.InvokeVoidAsync("eval", "document.getElementById('pos-busq')?.focus()");
+    }
+
+    private void QuitarDelCarrito(DetalleFactura item) => _carrito.Remove(item);
+
+    private void CambiarCantidad(DetalleFactura item, ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), out var val) && val > 0)
+            item.Cantidad = val;
+    }
+
+    private void CambiarDescuento(DetalleFactura item, ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), out var val) && val >= 0 && val <= 100)
+            item.PorcentajeDescuento = val;
+    }
+
+    // ======================================================
+    // CÁLCULOS
+    // ======================================================
+    private decimal CalcularTotalLinea(DetalleFactura d)
+    {
+        var sub  = d.Cantidad * d.PrecioUnitario;
+        var desc = sub * d.PorcentajeDescuento / 100;
+        var net  = sub - desc;
+        var imp  = net * d.PorcentajeImpuesto / 100;
+        return net + imp;
+    }
+
+    private decimal CalcularSubtotal()  => _carrito.Sum(d => d.Cantidad * d.PrecioUnitario);
+    private decimal CalcularDescuento() => _carrito.Sum(d => d.Cantidad * d.PrecioUnitario * d.PorcentajeDescuento / 100);
+    private decimal CalcularImpuesto()  => _carrito.Sum(d =>
+    {
+        var net = d.Cantidad * d.PrecioUnitario * (1 - d.PorcentajeDescuento / 100);
+        return net * d.PorcentajeImpuesto / 100;
+    });
+    private decimal CalcularTotal() => _carrito.Sum(d => CalcularTotalLinea(d));
+
+    // ======================================================
+    // COBRAR
+    // ======================================================
+    private async Task Cobrar()
+    {
+        _msg   = string.Empty;
+        _error = false;
+
+        if (_carrito.Count == 0) { _msg = "El carrito está vacío."; _error = true; return; }
+        if (_bodegaId <= 0)      { _msg = "Seleccione la bodega.";   _error = true; return; }
+
+        // Si no hay cliente seleccionado, buscar CONSUMIDOR FINAL
+        if (_clienteSeleccionado == null)
+        {
+            var rc = await ClienteSvc.SearchAsync("CONSUMIDOR FINAL");
+            if (rc.IsSuccess && rc.Data?.Count > 0)
+                _clienteSeleccionado = rc.Data.First();
+        }
+        if (_clienteSeleccionado == null)
+        { _msg = "Seleccione un cliente."; _error = true; return; }
+
+        _cobrando = true;
+        var factura = new Factura
+        {
+            ClienteId    = _clienteSeleccionado.Id,
+            UsuarioId    = Session.UsuarioId,
+            BodegaId     = _bodegaId,
+            SesionCajaId = _sesion?.Id,
+            SucursalId   = _sucursalId > 0 ? _sucursalId : null,
+            Origen       = "POS",
+            TipoPago     = "CONTADO",
+            DiasCredito  = 0,
+            FormaPago    = _formaPago,
+            MontoPagado  = _montoPagado > 0 ? _montoPagado : CalcularTotal(),
+            Detalle      = _carrito.ToList()
+        };
+
+        var r = await FacturaSvc.InsertAsync(factura);
+        _cobrando = false;
+
+        if (r.IsSuccess)
+        {
+            _ultimoNumero = r.Data.Numero;
+            _ultimoTotal  = CalcularTotal();
+            _mostrarExito = true;
+        }
+        else
+        {
+            _msg   = r.ErrorMessage;
+            _error = true;
+        }
+    }
+
+    private async Task NuevaVenta()
+    {
+        _mostrarExito = false;
+        _carrito.Clear();
+        _stockMap.Clear();
+        _busquedaProd        = string.Empty;
+        _busquedaCliente     = string.Empty;
+        _clienteSeleccionado = null;
+        _montoPagado         = 0;
+        _msg                 = string.Empty;
+        _avisoCambioSucursal = false;
+        _sucursalId          = _sucursalIdPrincipal;
+        _sucursalNombre      = _sucursales.FirstOrDefault(s => s.Id == _sucursalIdPrincipal)?.Nombre ?? string.Empty;
+        // Mejora 0c: foco al buscador en nueva venta
+        await JS.InvokeVoidAsync("eval", "setTimeout(()=>document.getElementById('pos-busq')?.focus(),100)");
+    }
+}

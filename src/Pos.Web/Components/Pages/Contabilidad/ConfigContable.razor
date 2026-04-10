@@ -1,0 +1,116 @@
+@page "/contabilidad/config-contable"
+@inherits ConfigContableViewModel
+
+<PageTitle>Configuración Contable — Rubros — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">⚙️ Configuración Contable — Rubros</div>
+        <div class="page-subtitle">Asigna el Rubro contable que se usará para generar asientos automáticos por evento del sistema.</div>
+    </div>
+</div>
+
+<div class="card" style="max-width:760px; margin-top:1rem;">
+    <div class="card-header">
+        <strong>Asignación de Rubros por Evento</strong>
+    </div>
+    <div class="card-body p-0">
+
+        @if (cargando)
+        {
+            <div class="p-4 text-center text-muted">Cargando...</div>
+        }
+        else
+        {
+            <table class="table table-sm mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width:220px">Evento del sistema</th>
+                        <th>Descripción</th>
+                        <th style="width:280px">Rubro contable</th>
+                        <th style="width:70px; text-align:center">Activo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var ev in eventos)
+                    {
+                        <tr>
+                            <td>
+                                <code>@ev.TipoEvento</code><br/>
+                                <small class="text-muted">
+                                    @(EtiquetaEvento.TryGetValue(ev.TipoEvento, out var lbl) ? lbl : ev.TipoEvento)
+                                </small>
+                            </td>
+                            <td>
+                                <small>@ev.Descripcion</small>
+                            </td>
+                            <td>
+                                <select class="form-select form-select-sm"
+                                        value="@(ev.RubroId?.ToString() ?? "")"
+                                        @onchange="(e) => OnRubroChange(ev, e)">
+                                    <option value="">-- Sin asiento --</option>
+                                    @foreach (var r in rubros)
+                                    {
+                                        <option value="@r.Id">[@r.Codigo] @r.Nombre</option>
+                                    }
+                                </select>
+                            </td>
+                            <td style="text-align:center; vertical-align:middle">
+                                <input type="checkbox"
+                                       class="form-check-input"
+                                       checked="@ev.Activo"
+                                       @onchange="(e) => ev.Activo = (bool)(e.Value ?? false)" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+
+    @if (!cargando)
+    {
+        <div class="card-footer d-flex align-items-center gap-3">
+            <button class="btn btn-primary btn-sm" @onclick="GuardarTodosAsync" disabled="@cargando">
+                💾 Guardar configuración
+            </button>
+
+            @if (!string.IsNullOrEmpty(mensajeOk))
+            {
+                <span class="text-success fw-semibold">✅ @mensajeOk</span>
+            }
+            @if (!string.IsNullOrEmpty(mensajeError))
+            {
+                <span class="text-danger fw-semibold">❌ @mensajeError</span>
+            }
+        </div>
+    }
+</div>
+
+<div class="card mt-3" style="max-width:760px;">
+    <div class="card-header">
+        <strong>¿Cómo funciona?</strong>
+    </div>
+    <div class="card-body">
+        <ol class="mb-0 small">
+            <li>
+                Crea un <strong>Rubro</strong> en la pantalla de Rubros (ej: "Rubro Ventas")
+                con sus líneas DEBE/HABER y el <em>Origen de valor</em> adecuado
+                (<strong>TOTAL</strong>, <strong>SUBTOTAL</strong>, <strong>IVA</strong>, <strong>COSTO</strong>).
+            </li>
+            <li class="mt-1">
+                Vuelve aquí y asigna ese Rubro al evento correspondiente
+                (ej: evento <code>VENTA</code> → Rubro "Rubro Ventas").
+            </li>
+            <li class="mt-1">
+                A partir de ese momento, cada vez que se emita una factura de venta,
+                el sistema generará automáticamente el asiento contable usando los valores
+                reales del documento.
+            </li>
+            <li class="mt-1">
+                Si dejas un evento <em>"Sin asiento"</em>, ese evento no generará asiento.
+                Puedes activar/desactivar la generación por evento con la casilla <strong>Activo</strong>.
+            </li>
+        </ol>
+    </div>
+</div>

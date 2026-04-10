@@ -1,0 +1,765 @@
+@page "/ventas/caja"
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Ventas.Application.Services
+@using global::Ventas.Domain.Ventas
+@inject SesionCajaService  CajaSvc
+@inject BodegaService      BodegaSvc
+@inject TerminalPOSService TerminalSvc
+@inject Pos.Web.Core.SessionContext Session
+@inject IJSRuntime JS
+
+<PageTitle>Gestión de Caja</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Gestión de Caja</div>
+        <div class="page-subtitle">Control de sesiones y movimientos</div>
+    </div>
+    @if (_sesion != null || EsAdminOSupervisor)
+    {
+        <div style="display:flex;gap:8px">
+            @if (EsAdminOSupervisor)
+            {
+                <button class="btn @(_vista == "sesiones" ? "btn-primary" : "btn-secondary")"
+                        @onclick="AbrirSesionesAbiertas">Sesiones Abiertas</button>
+            }
+            @if (_sesion != null)
+            {
+                <button class="btn @(_vista == "sesion" ? "btn-primary" : "btn-secondary")"
+                        @onclick='() => _vista = "sesion"'>Mi Sesión</button>
+            }
+            <button class="btn @(_vista == "historial" ? "btn-primary" : "btn-secondary")"
+                    @onclick="AbrirHistorial">Historial</button>
+        </div>
+    }
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+@if (_cargando)
+{
+    <div class="card" style="padding:32px;text-align:center;color:var(--text-muted)">Cargando...</div>
+}
+else if (_vista == "sesiones" && EsAdminOSupervisor)
+{
+    <div class="card" style="padding:0">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+            <strong>Sesiones de Caja Abiertas (@_sesionesAbiertas.Count)</strong>
+            <button class="btn btn-sm btn-secondary" @onclick="CargarSesionesAbiertas">↺ Actualizar</button>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>Usuario</th>
+                    <th>Terminal / Bodega</th>
+                    <th>Sucursal</th>
+                    <th>Apertura</th>
+                    <th style="text-align:right">Monto Apertura</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _sesionesAbiertas)
+                {
+                    <tr>
+                        <td><strong>@s.UsuarioNombre</strong></td>
+                        <td>@(string.IsNullOrEmpty(s.TerminalNombre) ? s.BodegaNombre : s.TerminalNombre)</td>
+                        <td style="color:var(--text-muted);font-size:12px">@(s.SucursalNombre ?? "—")</td>
+                        <td style="font-size:12px">@s.FechaApertura.ToString("dd/MM/yy HH:mm")</td>
+                        <td style="text-align:right">$@s.MontoApertura.ToString("N2")</td>
+                        <td>
+                            <button class="btn btn-sm @(_sesionACerrar?.Id == s.Id ? "btn-secondary" : "btn-danger")"
+                                    @onclick="() => SeleccionarSesionCerrar(s)">
+                                @(_sesionACerrar?.Id == s.Id ? "Cancelar" : "Cerrar")
+                            </button>
+                        </td>
+                    </tr>
+                    @if (_sesionACerrar?.Id == s.Id)
+                    {
+                        <tr style="background:rgba(220,53,69,0.04)">
+                            <td colspan="6" style="padding:12px 18px">
+                                <div style="font-weight:700;color:var(--danger);margin-bottom:10px">
+                                    Cerrar caja de @s.UsuarioNombre
+                                </div>
+                                <div style="display:grid;grid-template-columns:200px 1fr auto auto;gap:10px;align-items:end">
+                                    <div class="form-group" style="margin-bottom:0">
+                                        <label class="form-label">Monto declarado ($)</label>
+                                        <input class="form-control" type="number" min="0" step="0.01"
+                                               @bind="_montoCierreAdmin" />
+                                    </div>
+                                    <div class="form-group" style="margin-bottom:0">
+                                        <label class="form-label">Observación</label>
+                                        <input class="form-control" @bind="_obsCierreAdmin"
+                                               placeholder="Motivo del cierre..." />
+                                    </div>
+                                    <button class="btn btn-danger" style="align-self:end"
+                                            @onclick="CerrarCajaAdmin" disabled="@_procesando">
+                                        @(_procesando ? "Cerrando..." : "Confirmar Cierre")
+                                    </button>
+                                    <button class="btn btn-secondary" style="align-self:end"
+                                            @onclick="() => _sesionACerrar = null">
+                                        Cancelar
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+                @if (_sesionesAbiertas.Count == 0)
+                {
+                    <tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px">
+                        No hay sesiones de caja abiertas en este momento.
+                    </td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+else if (_sesion == null)
+{
+    <div style="max-width:520px;margin:40px auto">
+        <div class="card">
+            <div style="text-align:center;padding:24px 24px 0;font-size:18px;font-weight:700">
+                Abrir Caja
+            </div>
+            <div style="padding:24px">
+
+                @if (_terminales.Any())
+                {
+                    @if (_terminalGuardada && !_mostrarSelectorTerminal)
+                    {
+                        <!-- Terminal memorizada en este equipo -->
+                        <div style="background:rgba(0,201,167,0.07);border:1.5px solid rgba(0,201,167,0.35);border-radius:10px;padding:14px;margin-bottom:12px">
+                            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+                                <span style="font-size:18px">📍</span>
+                                <div>
+                                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted)">Terminal asignada a este equipo</div>
+                                    <div style="font-size:16px;font-weight:700;color:var(--primary)">@_terminalSeleccionada!.Nombre</div>
+                                </div>
+                            </div>
+                            <div style="font-size:13px;display:flex;flex-direction:column;gap:4px">
+                                <div style="display:flex;justify-content:space-between">
+                                    <span style="color:var(--text-muted)">Sucursal:</span>
+                                    <strong>@_terminalSeleccionada.SucursalNombre</strong>
+                                </div>
+                                <div style="display:flex;justify-content:space-between">
+                                    <span style="color:var(--text-muted)">Bodega:</span>
+                                    <strong>@_terminalSeleccionada.BodegaNombre</strong>
+                                </div>
+                            </div>
+                            <button class="btn btn-secondary btn-sm" style="margin-top:10px;width:100%;font-size:12px"
+                                    @onclick="CambiarTerminal">
+                                🔄 Cambiar terminal
+                            </button>
+                        </div>
+                    }
+                    else
+                    {
+                        <!-- Selector de terminal -->
+                        <div class="form-group">
+                            <label class="form-label">Terminal POS
+                                @if (_terminalGuardada)
+                                {
+                                    <button class="btn btn-secondary btn-sm" style="margin-left:8px;font-size:11px;padding:1px 8px"
+                                            @onclick="() => _mostrarSelectorTerminal = false">Cancelar</button>
+                                }
+                            </label>
+                            <select class="form-control" value="@_terminalId" @onchange="OnTerminalChanged">
+                                <option value="0">-- Sin terminal / manual --</option>
+                                @foreach (var t in _terminales)
+                                {
+                                    <option value="@t.Id">@t.Nombre — @t.SucursalNombre</option>
+                                }
+                            </select>
+                            <small style="color:var(--text-muted)">
+                                Seleccione la terminal que corresponde a esta máquina.
+                            </small>
+                        </div>
+
+                        @if (_terminalSeleccionada != null)
+                        {
+                            <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;font-size:13px">
+                                <div style="display:flex;justify-content:space-between">
+                                    <span style="color:var(--text-muted)">Sucursal:</span>
+                                    <strong>@_terminalSeleccionada.SucursalNombre</strong>
+                                </div>
+                                <div style="display:flex;justify-content:space-between;margin-top:4px">
+                                    <span style="color:var(--text-muted)">Bodega:</span>
+                                    <strong>@_terminalSeleccionada.BodegaNombre</strong>
+                                </div>
+                            </div>
+                            <button class="btn btn-secondary" style="width:100%;margin-bottom:12px;font-size:13px"
+                                    @onclick="GuardarTerminalEnEquipo">
+                                📌 Recordar esta terminal en este equipo
+                            </button>
+                        }
+                    }
+                }
+
+                @if (_terminalSeleccionada == null)
+                {
+                    <div class="form-group">
+                        <label class="form-label">Bodega *</label>
+                        <select class="form-control" @bind="_bodegaApertura">
+                            <option value="0">-- Seleccione bodega --</option>
+                            @foreach (var b in _bodegas)
+                            {
+                                <option value="@b.Id">@b.Nombre</option>
+                            }
+                        </select>
+                    </div>
+                }
+
+                <div class="form-group">
+                    <label class="form-label">Monto de apertura ($)</label>
+                    <input class="form-control" type="number" min="0" step="0.01" @bind="_montoApertura" />
+                    <small style="color:var(--text-muted)">Efectivo inicial en caja</small>
+                </div>
+                <button class="btn btn-primary" style="width:100%;margin-top:8px"
+                        @onclick="AbrirCaja" disabled="@_procesando">
+                    @(_procesando ? "Abriendo..." : "Abrir Caja")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+else if (_vista == "sesion")
+{
+    <div style="display:grid;grid-template-columns:1fr 320px;gap:16px">
+
+        <!-- Columna principal -->
+        <div>
+            <!-- Header sesión -->
+            <div class="card" style="border-left:4px solid var(--success);padding:14px 18px;margin-bottom:12px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div style="display:flex;align-items:center;gap:12px">
+                        <span class="badge badge-success">ABIERTA</span>
+                        <strong>@_sesion.UsuarioNombre</strong>
+                        @if (!string.IsNullOrEmpty(_sesion.TerminalNombre))
+                        {
+                            <span style="color:var(--text-muted)">— @_sesion.TerminalNombre</span>
+                        }
+                        @if (!string.IsNullOrEmpty(_sesion.SucursalNombre))
+                        {
+                            <span style="color:var(--text-muted);font-size:12px">(@_sesion.SucursalNombre)</span>
+                        }
+                        else if (_sesion.BodegaNombre != null)
+                        {
+                            <span style="color:var(--text-muted)">— @_sesion.BodegaNombre</span>
+                        }
+                    </div>
+                    <div style="font-size:13px;color:var(--text-muted)">
+                        Apertura: @_sesion.FechaApertura.ToString("dd/MM/yyyy HH:mm") &nbsp;|&nbsp;
+                        Monto inicial: <strong>$@_sesion.MontoApertura.ToString("N2")</strong>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Movimientos -->
+            <div class="card" style="padding:0">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+                    <strong>Movimientos (@_movimientos.Count)</strong>
+                    <button class="btn btn-sm btn-secondary" @onclick="CargarMovimientos">↺ Actualizar</button>
+                </div>
+                <div style="max-height:380px;overflow-y:auto">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Hora</th>
+                                <th>Tipo</th>
+                                <th>Forma Pago</th>
+                                <th>Concepto</th>
+                                <th>Factura</th>
+                                <th style="text-align:right">Monto</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var m in _movimientos)
+                            {
+                                <tr>
+                                    <td style="color:var(--text-muted);font-size:13px">@m.FechaCreacion.ToString("HH:mm")</td>
+                                    <td><span class="badge @BadgeTipo(m.Tipo)">@m.Tipo</span></td>
+                                    <td>@m.FormaPago</td>
+                                    <td>@m.Concepto</td>
+                                    <td style="color:var(--primary)">@(m.FacturaNumero ?? "-")</td>
+                                    <td style="text-align:right;font-weight:600">
+                                        <span style="color:@(m.Tipo == "EGRESO" ? "var(--danger)" : "inherit")">
+                                            @(m.Tipo == "EGRESO" ? "-" : "")$@m.Monto.ToString("N2")
+                                        </span>
+                                    </td>
+                                </tr>
+                            }
+                            @if (_movimientos.Count == 0)
+                            {
+                                <tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px">Sin movimientos aún.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Registrar movimiento manual -->
+            <div class="card" style="margin-top:12px">
+                <div class="card-header"><strong>Registrar Movimiento</strong></div>
+                <div style="padding:16px">
+                    <div style="display:grid;grid-template-columns:1fr 1fr 120px 2fr auto;gap:10px;align-items:end">
+                        <div class="form-group" style="margin-bottom:0">
+                            <label class="form-label">Tipo</label>
+                            <select class="form-control" @bind="_mvTipo">
+                                <option value="INGRESO">INGRESO</option>
+                                <option value="EGRESO">EGRESO</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0">
+                            <label class="form-label">Forma Pago</label>
+                            <select class="form-control" @bind="_mvFormaPago">
+                                <option value="EFECTIVO">EFECTIVO</option>
+                                <option value="TARJETA">TARJETA</option>
+                                <option value="TRANSFERENCIA">TRANSFERENCIA</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0">
+                            <label class="form-label">Monto ($)</label>
+                            <input class="form-control" type="number" min="0.01" step="0.01" @bind="_mvMonto" />
+                        </div>
+                        <div class="form-group" style="margin-bottom:0">
+                            <label class="form-label">Concepto</label>
+                            <input class="form-control" @bind="_mvConcepto" placeholder="Descripción..." />
+                        </div>
+                        <button class="btn btn-primary" @onclick="RegistrarMovimiento" disabled="@_procesando">
+                            + Agregar
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Columna resumen + cierre -->
+        <div>
+            <div class="card" style="margin-bottom:12px">
+                <div class="card-header"><strong>Resumen de Caja</strong></div>
+                <div style="padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                    <div style="background:var(--surface-alt);border-radius:8px;padding:12px;text-align:center">
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted);margin-bottom:4px">Ventas Efectivo</div>
+                        <div style="font-size:18px;font-weight:700;color:var(--success)">$@TotalVentasEfectivo.ToString("N2")</div>
+                    </div>
+                    <div style="background:var(--surface-alt);border-radius:8px;padding:12px;text-align:center">
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted);margin-bottom:4px">Ventas Tarjeta</div>
+                        <div style="font-size:18px;font-weight:700;color:var(--primary)">$@TotalVentasTarjeta.ToString("N2")</div>
+                    </div>
+                    <div style="background:var(--surface-alt);border-radius:8px;padding:12px;text-align:center">
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted);margin-bottom:4px">Ventas Transfer.</div>
+                        <div style="font-size:18px;font-weight:700;color:var(--secondary)">$@TotalVentasTransferencia.ToString("N2")</div>
+                    </div>
+                    <div style="background:var(--surface-alt);border-radius:8px;padding:12px;text-align:center">
+                        <div style="font-size:10px;text-transform:uppercase;color:var(--text-muted);margin-bottom:4px">Total Ventas</div>
+                        <div style="font-size:18px;font-weight:700;color:var(--primary)">$@((TotalVentasEfectivo + TotalVentasTarjeta + TotalVentasTransferencia).ToString("N2"))</div>
+                    </div>
+                </div>
+                @if (TotalIngresos > 0 || TotalEgresos > 0)
+                {
+                    <div style="padding:0 12px 12px;border-top:1px solid var(--border);margin-top:4px">
+                        <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px">
+                            <span style="color:var(--text-muted)">Ingresos manuales:</span>
+                            <span style="color:var(--success)">+$@TotalIngresos.ToString("N2")</span>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px">
+                            <span style="color:var(--text-muted)">Egresos manuales:</span>
+                            <span style="color:var(--danger)">-$@TotalEgresos.ToString("N2")</span>
+                        </div>
+                    </div>
+                }
+                <div style="padding:10px 12px;background:rgba(0,201,167,0.08);border-top:1px solid var(--border);border-radius:0 0 8px 8px">
+                    <div style="display:flex;justify-content:space-between;font-weight:700">
+                        <span>Neto en efectivo:</span>
+                        <span style="color:var(--success)">$@NetoEfectivo.ToString("N2")</span>
+                    </div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:2px">
+                        Apertura + Ventas + Ingresos − Egresos
+                    </div>
+                </div>
+            </div>
+
+            <div class="card" style="border-left:4px solid var(--danger)">
+                <div class="card-header"><strong>Cerrar Caja</strong></div>
+                <div style="padding:16px">
+                    <div class="form-group">
+                        <label class="form-label">Monto declarado en caja ($)</label>
+                        <input class="form-control" type="number" min="0" step="0.01"
+                               @bind="_montoCierre" @oninput="StateHasChanged" />
+                        <small style="color:var(--text-muted)">Cuente el efectivo físico</small>
+                    </div>
+
+                    @if (_montoCierre > 0)
+                    {
+                        var diferencia = _montoCierre - NetoEfectivo;
+                        var esOk = Math.Abs(diferencia) < 0.01m;
+                        <div style="background:@(esOk ? "rgba(40,167,69,0.1)" : "rgba(255,193,7,0.1)");border:1px solid @(esOk ? "var(--success)" : "var(--warning)");border-radius:8px;padding:12px;margin-bottom:12px">
+                            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px">
+                                <span style="color:var(--text-muted)">Neto esperado:</span>
+                                <span>$@NetoEfectivo.ToString("N2")</span>
+                            </div>
+                            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px">
+                                <span style="color:var(--text-muted)">Declarado:</span>
+                                <span>$@_montoCierre.ToString("N2")</span>
+                            </div>
+                            <div style="border-top:1px solid var(--border);margin:6px 0"></div>
+                            <div style="display:flex;justify-content:space-between;font-weight:700">
+                                <span>Diferencia:</span>
+                                <span style="color:@(diferencia < 0 ? "var(--danger)" : diferencia == 0 ? "var(--success)" : "var(--warning)")">
+                                    @(diferencia >= 0 ? "+" : "")$@diferencia.ToString("N2")
+                                </span>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="form-group">
+                        <label class="form-label">Observación</label>
+                        <textarea class="form-control" rows="2" @bind="_obsCierre" placeholder="Opcional..."></textarea>
+                    </div>
+
+                    <button class="btn btn-danger" style="width:100%"
+                            @onclick="CerrarCaja" disabled="@_procesando">
+                        @(_procesando ? "Cerrando..." : "Cerrar Caja")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+else if (_vista == "historial")
+{
+    <div class="card" style="margin-bottom:12px">
+        <div style="padding:14px 18px;display:flex;gap:10px;align-items:flex-end">
+            <div class="form-group" style="margin-bottom:0">
+                <label class="form-label">Desde</label>
+                <input type="date" class="form-control" @bind="_hDesde" />
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+                <label class="form-label">Hasta</label>
+                <input type="date" class="form-control" @bind="_hHasta" />
+            </div>
+            <button class="btn btn-primary" @onclick="CargarHistorial">Buscar</button>
+        </div>
+    </div>
+
+    <div class="card" style="padding:0">
+        <table>
+            <thead>
+                <tr>
+                    <th>Apertura</th>
+                    <th>Cierre</th>
+                    <th>Usuario</th>
+                    <th>Terminal / Bodega</th>
+                    <th>Sucursal</th>
+                    <th>Estado</th>
+                    <th style="text-align:right">Apertura $</th>
+                    <th style="text-align:right">Efectivo</th>
+                    <th style="text-align:right">Tarjeta</th>
+                    <th style="text-align:right">Transfer.</th>
+                    <th style="text-align:right">Declarado</th>
+                    <th style="text-align:right">Diferencia</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _historial)
+                {
+                    <tr>
+                        <td>@s.FechaApertura.ToString("dd/MM/yy HH:mm")</td>
+                        <td style="color:var(--text-muted)">@(s.FechaCierre?.ToString("dd/MM/yy HH:mm") ?? "-")</td>
+                        <td>@s.UsuarioNombre</td>
+                        <td>@(string.IsNullOrEmpty(s.TerminalNombre) ? s.BodegaNombre : s.TerminalNombre)</td>
+                        <td class="text-muted" style="font-size:12px">@(s.SucursalNombre ?? "—")</td>
+                        <td><span class="badge @(s.Estado == "ABIERTA" ? "badge-success" : "badge-secondary")">@s.Estado</span></td>
+                        <td style="text-align:right">$@s.MontoApertura.ToString("N2")</td>
+                        <td style="text-align:right">$@s.TotalEfectivo.ToString("N2")</td>
+                        <td style="text-align:right">$@s.TotalTarjeta.ToString("N2")</td>
+                        <td style="text-align:right">$@s.TotalTransferencia.ToString("N2")</td>
+                        <td style="text-align:right">$@s.MontoDeclarado.ToString("N2")</td>
+                        <td style="text-align:right;font-weight:600">
+                            <span style="color:@(s.Diferencia < 0 ? "var(--danger)" : s.Diferencia == 0 ? "var(--success)" : "var(--warning)")">
+                                @(s.Diferencia >= 0 ? "+" : "")$@s.Diferencia.ToString("N2")
+                            </span>
+                        </td>
+                    </tr>
+                }
+                @if (_historial.Count == 0)
+                {
+                    <tr><td colspan="12" style="text-align:center;color:var(--text-muted);padding:32px">Sin sesiones en el período seleccionado.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private bool         _cargando   = true;
+    private bool         _procesando;
+    private string       _vista      = "sesion";
+    private SesionCaja?  _sesion;
+    private List<MovimientoCaja> _movimientos      = new();
+    private List<SesionCaja>     _historial        = new();
+    private List<SesionCaja>     _sesionesAbiertas = new();
+    private List<Bodega>         _bodegas          = new();
+    private List<TerminalPOS>    _terminales       = new();
+
+    // Cierre de caja ajena (admin/supervisor)
+    private SesionCaja? _sesionACerrar;
+    private decimal     _montoCierreAdmin = 0;
+    private string      _obsCierreAdmin   = string.Empty;
+
+    private bool EsAdminOSupervisor =>
+        Session.UsuarioActual?.RolNombre is "Administrador" or "Supervisor";
+
+    // Apertura
+    private int          _terminalId          = 0;
+    private TerminalPOS? _terminalSeleccionada;
+    private int          _bodegaApertura      = 0;
+    private bool         _terminalGuardada    = false;
+    private bool         _mostrarSelectorTerminal = false;
+    private decimal      _montoApertura       = 0;
+
+    // Movimiento manual
+    private string  _mvTipo      = "INGRESO";
+    private string  _mvFormaPago = "EFECTIVO";
+    private decimal _mvMonto     = 0;
+    private string  _mvConcepto  = string.Empty;
+
+    // Cierre
+    private decimal _montoCierre = 0;
+    private string  _obsCierre   = string.Empty;
+
+    // Historial filtros
+    private DateTime _hDesde = DateTime.Today.AddDays(-30);
+    private DateTime _hHasta = DateTime.Today;
+
+    private string _msg   = string.Empty;
+    private bool   _error;
+
+    private decimal TotalVentasEfectivo      => _movimientos.Where(m => m.Tipo == "VENTA" && m.FormaPago == "EFECTIVO").Sum(m => m.Monto);
+    private decimal TotalVentasTarjeta       => _movimientos.Where(m => m.Tipo == "VENTA" && m.FormaPago == "TARJETA").Sum(m => m.Monto);
+    private decimal TotalVentasTransferencia => _movimientos.Where(m => m.Tipo == "VENTA" && m.FormaPago == "TRANSFERENCIA").Sum(m => m.Monto);
+    private decimal TotalIngresos => _movimientos.Where(m => m.Tipo == "INGRESO").Sum(m => m.Monto);
+    private decimal TotalEgresos  => _movimientos.Where(m => m.Tipo == "EGRESO").Sum(m => m.Monto);
+    private decimal NetoEfectivo  => _sesion == null ? 0
+        : _sesion.MontoApertura + TotalVentasEfectivo
+          + _movimientos.Where(m => m.Tipo == "INGRESO" && m.FormaPago == "EFECTIVO").Sum(m => m.Monto)
+          - _movimientos.Where(m => m.Tipo == "EGRESO"  && m.FormaPago == "EFECTIVO").Sum(m => m.Monto);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tareas = new List<Task> { CargarSesion(), CargarBodegas(), CargarTerminales() };
+        if (EsAdminOSupervisor) tareas.Add(CargarSesionesAbiertas());
+        await Task.WhenAll(tareas);
+        if (_sesion == null && EsAdminOSupervisor) _vista = "sesiones";
+        _cargando = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _sesion != null || !_terminales.Any()) return;
+
+        try
+        {
+            var savedId = await JS.InvokeAsync<int>("terminalStore.get");
+            if (savedId > 0)
+            {
+                var t = _terminales.FirstOrDefault(x => x.Id == savedId);
+                if (t != null)
+                {
+                    _terminalId           = t.Id;
+                    _terminalSeleccionada = t;
+                    _bodegaApertura       = t.BodegaId;
+                    _terminalGuardada     = true;
+                    _mostrarSelectorTerminal = false;
+                    StateHasChanged();
+                }
+            }
+        }
+        catch { /* JS no disponible aún */ }
+    }
+
+    private async Task GuardarTerminalEnEquipo()
+    {
+        if (_terminalSeleccionada == null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("terminalStore.set", _terminalSeleccionada.Id);
+            _terminalGuardada        = true;
+            _mostrarSelectorTerminal = false;
+        }
+        catch { }
+    }
+
+    private async Task CambiarTerminal()
+    {
+        _terminalGuardada        = false;
+        _mostrarSelectorTerminal = true;
+        try { await JS.InvokeVoidAsync("terminalStore.remove"); } catch { }
+    }
+
+    private async Task CargarSesion()
+    {
+        var r = await CajaSvc.GetSesionActivaAsync(Session.UsuarioId);
+        if (r.IsSuccess) { _sesion = r.Data; if (_sesion != null) await CargarMovimientos(); }
+    }
+
+    private async Task CargarBodegas()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    private async Task CargarTerminales()
+    {
+        var r = await TerminalSvc.GetAllAsync();
+        if (!r.IsSuccess) return;
+        _terminales = r.Data!.Where(t => t.Activa).ToList();
+        if (_terminales.Count == 1)
+        {
+            _terminalId           = _terminales[0].Id;
+            _terminalSeleccionada = _terminales[0];
+            _bodegaApertura       = _terminalSeleccionada.BodegaId;
+        }
+    }
+
+    private void OnTerminalChanged(ChangeEventArgs e)
+    {
+        _terminalId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        _terminalSeleccionada = _terminalId > 0 ? _terminales.FirstOrDefault(t => t.Id == _terminalId) : null;
+        _bodegaApertura = _terminalSeleccionada?.BodegaId ?? 0;
+    }
+
+    private async Task CargarMovimientos()
+    {
+        if (_sesion == null) return;
+        var r = await CajaSvc.GetMovimientosAsync(_sesion.Id);
+        if (r.IsSuccess) _movimientos = r.Data!;
+    }
+
+    private async Task AbrirHistorial() { _vista = "historial"; await CargarHistorial(); }
+
+    private async Task CargarHistorial()
+    {
+        var r = await CajaSvc.GetHistorialAsync(_hDesde, _hHasta);
+        if (r.IsSuccess) _historial = r.Data!;
+    }
+
+    private async Task AbrirCaja()
+    {
+        _msg = string.Empty; _error = false;
+        var bodegaId = _terminalSeleccionada?.BodegaId ?? _bodegaApertura;
+        if (bodegaId <= 0) { _msg = "Seleccione una terminal o bodega."; _error = true; return; }
+        if (_montoApertura < 0) { _msg = "El monto no puede ser negativo."; _error = true; return; }
+
+        _procesando = true;
+        var r = await CajaSvc.AbrirAsync(
+            Session.UsuarioId, bodegaId, _montoApertura,
+            _terminalSeleccionada?.Id,
+            _terminalSeleccionada?.SucursalId);
+        _procesando = false;
+
+        if (r.IsSuccess) { _msg = "Caja abierta correctamente."; await CargarSesion(); }
+        else             { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private async Task RegistrarMovimiento()
+    {
+        _msg = string.Empty; _error = false;
+        if (_mvMonto <= 0)                          { _msg = "El monto debe ser mayor a cero."; _error = true; return; }
+        if (string.IsNullOrWhiteSpace(_mvConcepto)) { _msg = "Ingrese el concepto."; _error = true; return; }
+        if (_sesion == null) return;
+
+        _procesando = true;
+        var mov = new MovimientoCaja
+        {
+            SesionCajaId = _sesion.Id,
+            Tipo         = _mvTipo,
+            FormaPago    = _mvFormaPago,
+            Monto        = _mvMonto,
+            Concepto     = _mvConcepto,
+            UsuarioId    = Session.UsuarioId
+        };
+        var r = await CajaSvc.InsertMovimientoAsync(mov);
+        _procesando = false;
+
+        if (r.IsSuccess) { _msg = "Movimiento registrado."; _mvMonto = 0; _mvConcepto = string.Empty; await CargarMovimientos(); }
+        else             { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private async Task CerrarCaja()
+    {
+        _msg = string.Empty; _error = false;
+        if (_montoCierre < 0) { _msg = "El monto declarado no puede ser negativo."; _error = true; return; }
+        if (_sesion == null) return;
+
+        _procesando = true;
+        var r = await CajaSvc.CerrarAsync(_sesion.Id, _montoCierre, _obsCierre.Length > 0 ? _obsCierre : null);
+        _procesando = false;
+
+        if (r.IsSuccess)
+        {
+            _msg = "Caja cerrada correctamente.";
+            _sesion = null; _movimientos = new(); _montoCierre = 0; _obsCierre = string.Empty; _vista = "sesion";
+        }
+        else { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private async Task AbrirSesionesAbiertas()
+    {
+        _vista = "sesiones";
+        await CargarSesionesAbiertas();
+    }
+
+    private async Task CargarSesionesAbiertas()
+    {
+        var r = await CajaSvc.GetSesionesAbiertasAsync();
+        if (r.IsSuccess) _sesionesAbiertas = r.Data!;
+    }
+
+    private void SeleccionarSesionCerrar(SesionCaja s)
+    {
+        if (_sesionACerrar?.Id == s.Id)
+        {
+            _sesionACerrar = null;
+        }
+        else
+        {
+            _sesionACerrar    = s;
+            _montoCierreAdmin = 0;
+            _obsCierreAdmin   = string.Empty;
+        }
+    }
+
+    private async Task CerrarCajaAdmin()
+    {
+        if (_sesionACerrar == null) return;
+        _msg = string.Empty; _error = false;
+        if (_montoCierreAdmin < 0) { _msg = "El monto declarado no puede ser negativo."; _error = true; return; }
+
+        _procesando = true;
+        var r = await CajaSvc.CerrarAsync(_sesionACerrar.Id, _montoCierreAdmin,
+                    _obsCierreAdmin.Length > 0 ? _obsCierreAdmin : null);
+        _procesando = false;
+
+        if (r.IsSuccess)
+        {
+            _msg = $"Caja de {_sesionACerrar.UsuarioNombre} cerrada correctamente.";
+            _sesionACerrar = null;
+            await CargarSesionesAbiertas();
+        }
+        else { _msg = r.ErrorMessage; _error = true; }
+    }
+
+    private static string BadgeTipo(string tipo) => tipo switch
+    {
+        "VENTA"   => "badge-success",
+        "INGRESO" => "badge-primary",
+        "EGRESO"  => "badge-danger",
+        _         => "badge-secondary"
+    };
+}

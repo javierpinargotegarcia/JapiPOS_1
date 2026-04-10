@@ -1,0 +1,1016 @@
+@page "/ventas/pos/mobile"
+@layout MobilePOSLayout
+@using global::Inventario.Application.Services
+@using global::Inventario.Domain.Inventario
+@using global::Clientes.Application.Services
+@using global::Clientes.Domain.Clientes
+@using global::Ventas.Domain.Ventas
+@using global::Ventas.Application.Services
+@using Pos.Web.Components.Layout
+@inject FacturaService FacturaSvc
+@inject ProductoService ProductoSvc
+@inject BodegaService BodegaSvc
+@inject SesionCajaService CajaSvc
+@inject ClienteService ClienteSvc
+@inject SucursalService SucursalSvc
+@inject Pos.Web.Core.SessionContext Session
+@inject NavigationManager Nav
+
+<PageTitle>POS Móvil</PageTitle>
+
+<style>
+    /* ── Reset full-screen para esta página ── */
+    html, body { height: 100%; overflow: hidden; }
+
+    .mpos-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: inherit;
+        overflow: hidden;
+        position: relative;
+    }
+
+    /* ── Header ── */
+    .mpos-header {
+        flex-shrink: 0;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+    .mpos-header-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--primary);
+        white-space: nowrap;
+    }
+    .mpos-header-sub {
+        font-size: 11px;
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 200px;
+    }
+    .mpos-header-close {
+        background: none;
+        border: none;
+        color: var(--text-muted);
+        font-size: 22px;
+        cursor: pointer;
+        padding: 4px 8px;
+        border-radius: 6px;
+        line-height: 1;
+    }
+    .mpos-header-close:hover { background: var(--surface-alt); color: var(--text); }
+
+    /* ── Search bar ── */
+    .mpos-search {
+        flex-shrink: 0;
+        padding: 10px 12px 6px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        position: relative;
+    }
+    .mpos-search input {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 10px 14px 10px 40px;
+        font-size: 15px;
+        outline: none;
+    }
+    .mpos-search input:focus { border-color: var(--primary); }
+    .mpos-search-icon {
+        position: absolute;
+        left: 24px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: var(--text-muted);
+        font-size: 16px;
+        pointer-events: none;
+    }
+    .mpos-search-clear {
+        position: absolute;
+        right: 24px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: none;
+        color: var(--text-muted);
+        font-size: 18px;
+        cursor: pointer;
+        padding: 0 4px;
+        line-height: 1;
+    }
+
+    /* ── Client bar (compact) ── */
+    .mpos-client-bar {
+        flex-shrink: 0;
+        padding: 0 12px 8px;
+        background: var(--surface);
+        position: relative;
+    }
+    .mpos-client-input {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 8px;
+        padding: 7px 12px;
+        font-size: 13px;
+        outline: none;
+    }
+    .mpos-client-input:focus { border-color: var(--primary); }
+    .mpos-client-dropdown {
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        z-index: 200;
+        max-height: 200px;
+        overflow-y: auto;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+    .mpos-client-item {
+        padding: 10px 14px;
+        cursor: pointer;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+    }
+    .mpos-client-item:last-child { border-bottom: none; }
+    .mpos-client-item:hover { background: var(--bg-hover); }
+    .mpos-client-selected {
+        font-size: 11px;
+        color: var(--success);
+        padding: 2px 4px;
+        margin-top: 2px;
+        display: block;
+    }
+
+    /* ── Search results dropdown ── */
+    .mpos-results-dropdown {
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        top: calc(100% + 2px);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        z-index: 300;
+        max-height: 260px;
+        overflow-y: auto;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    .mpos-result-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 16px;
+        cursor: pointer;
+        border-bottom: 1px solid var(--border);
+        gap: 12px;
+    }
+    .mpos-result-item:last-child { border-bottom: none; }
+    .mpos-result-item:hover { background: var(--bg-hover); }
+    .mpos-result-name { font-size: 14px; font-weight: 600; }
+    .mpos-result-code { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+    .mpos-result-price { font-size: 16px; font-weight: 700; color: var(--primary); white-space: nowrap; }
+    .mpos-result-stock { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+
+    /* ── Product grid ── */
+    .mpos-products {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px;
+        -webkit-overflow-scrolling: touch;
+    }
+    .mpos-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+    }
+    .mpos-product-card {
+        background: var(--surface);
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 14px 12px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        transition: border-color 0.15s, background 0.15s;
+        -webkit-tap-highlight-color: transparent;
+        user-select: none;
+        position: relative;
+        overflow: hidden;
+    }
+    .mpos-product-card:active { background: var(--bg-hover); border-color: var(--primary); }
+    .mpos-product-badge {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        background: var(--primary);
+        color: #000;
+        font-size: 10px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 99px;
+    }
+    .mpos-product-icon {
+        font-size: 28px;
+        margin-bottom: 2px;
+    }
+    .mpos-product-name {
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.3;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+    .mpos-product-code { font-size: 10px; color: var(--text-muted); }
+    .mpos-product-price { font-size: 17px; font-weight: 700; color: var(--primary); margin-top: auto; }
+    .mpos-product-stock { font-size: 10px; color: var(--text-muted); }
+
+    /* ── Bottom cart bar ── */
+    .mpos-cart-bar {
+        flex-shrink: 0;
+        background: var(--primary);
+        color: #000;
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        user-select: none;
+    }
+    .mpos-cart-bar:active { filter: brightness(0.9); }
+    .mpos-cart-bar-badge {
+        background: rgba(0,0,0,0.25);
+        border-radius: 99px;
+        padding: 3px 10px;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .mpos-cart-bar-label {
+        font-size: 16px;
+        font-weight: 700;
+    }
+    .mpos-cart-bar-total {
+        font-size: 18px;
+        font-weight: 700;
+    }
+
+    /* ── Order drawer ── */
+    .mpos-drawer-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,0.55);
+        z-index: 400;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+    }
+    .mpos-drawer {
+        background: var(--surface);
+        border-radius: 18px 18px 0 0;
+        max-height: 88dvh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+    .mpos-drawer-handle {
+        flex-shrink: 0;
+        padding: 10px;
+        display: flex;
+        justify-content: center;
+    }
+    .mpos-drawer-handle-bar {
+        width: 40px;
+        height: 4px;
+        background: var(--border);
+        border-radius: 99px;
+    }
+    .mpos-drawer-header {
+        flex-shrink: 0;
+        padding: 0 16px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--border);
+    }
+    .mpos-drawer-header-title { font-size: 16px; font-weight: 700; }
+    .mpos-drawer-close {
+        background: var(--surface-alt);
+        border: none;
+        border-radius: 8px;
+        color: var(--text-muted);
+        font-size: 18px;
+        padding: 4px 10px;
+        cursor: pointer;
+        line-height: 1;
+    }
+    .mpos-drawer-body {
+        flex: 1;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    /* ── Order lines ── */
+    .mpos-order-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+    }
+    .mpos-order-line:last-child { border-bottom: none; }
+    .mpos-order-line-info { flex: 1; min-width: 0; }
+    .mpos-order-line-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mpos-order-line-price { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .mpos-order-line-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .mpos-qty-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        border: 1.5px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 20px;
+        font-weight: 700;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .mpos-qty-btn:active { background: var(--surface-alt); }
+    .mpos-qty-val { min-width: 28px; text-align: center; font-size: 15px; font-weight: 700; }
+    .mpos-del-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        border: none;
+        background: rgba(239,68,68,0.12);
+        color: var(--danger);
+        font-size: 16px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .mpos-del-btn:active { background: rgba(239,68,68,0.25); }
+    .mpos-order-line-total { font-size: 15px; font-weight: 700; color: var(--success); min-width: 64px; text-align: right; flex-shrink: 0; }
+
+    /* ── Totals summary in drawer ── */
+    .mpos-totals {
+        padding: 14px 16px;
+        border-top: 1px solid var(--border);
+        flex-shrink: 0;
+        background: var(--surface);
+    }
+    .mpos-totals-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        margin-bottom: 6px;
+        color: var(--text-muted);
+    }
+    .mpos-totals-row.grand {
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--text);
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+    }
+    .mpos-totals-row.grand span:last-child { color: var(--primary); }
+    .mpos-cobrar-btn {
+        width: 100%;
+        background: var(--primary);
+        color: #000;
+        border: none;
+        border-radius: 12px;
+        font-size: 17px;
+        font-weight: 700;
+        padding: 15px;
+        cursor: pointer;
+        margin-top: 12px;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .mpos-cobrar-btn:disabled { opacity: 0.5; cursor: default; }
+    .mpos-cobrar-btn:active:not(:disabled) { filter: brightness(0.9); }
+
+    /* ── Payment modal ── */
+    .mpos-pay-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,0.65);
+        z-index: 500;
+        display: flex;
+        align-items: flex-end;
+    }
+    .mpos-pay-modal {
+        background: var(--surface);
+        border-radius: 18px 18px 0 0;
+        width: 100%;
+        max-height: 92dvh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        padding: 0 0 env(safe-area-inset-bottom, 16px);
+    }
+    .mpos-pay-header {
+        padding: 14px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--border);
+        position: sticky;
+        top: 0;
+        background: var(--surface);
+        z-index: 1;
+    }
+    .mpos-pay-title { font-size: 16px; font-weight: 700; }
+    .mpos-pay-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+
+    /* Payment method pills */
+    .mpos-pay-methods { display: flex; gap: 8px; }
+    .mpos-pay-pill {
+        flex: 1;
+        padding: 11px 6px;
+        border-radius: 10px;
+        border: 2px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: center;
+        -webkit-tap-highlight-color: transparent;
+        transition: border-color 0.15s, background 0.15s;
+    }
+    .mpos-pay-pill:active { filter: brightness(0.9); }
+    .mpos-pay-pill.active { border-color: var(--primary); background: rgba(0,201,167,0.1); color: var(--primary); }
+
+    /* Cambio/falta display */
+    .mpos-cambio-box {
+        border-radius: 12px;
+        padding: 14px;
+        text-align: center;
+    }
+    .mpos-cambio-label { font-size: 13px; color: var(--text-muted); margin-bottom: 4px; }
+    .mpos-cambio-value { font-size: 32px; font-weight: 700; }
+
+    /* ── Alert msg ── */
+    .mpos-alert { background: rgba(239,68,68,0.12); border: 1px solid var(--danger); color: var(--danger); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+
+    /* ── Empty / no caja state ── */
+    .mpos-nocaja {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100dvh;
+        gap: 14px;
+        padding: 32px;
+        text-align: center;
+        background: var(--bg);
+    }
+    .mpos-nocaja-icon { font-size: 56px; }
+    .mpos-nocaja-title { font-size: 20px; font-weight: 700; }
+    .mpos-nocaja-sub { color: var(--text-muted); font-size: 14px; }
+</style>
+
+@if (_cargando)
+{
+    <div style="display:flex;align-items:center;justify-content:center;height:100dvh;background:var(--bg);color:var(--text-muted)">Cargando POS...</div>
+}
+else if (_sesion == null)
+{
+    <div class="mpos-nocaja">
+        <div class="mpos-nocaja-icon">🏪</div>
+        <div class="mpos-nocaja-title">No hay caja abierta</div>
+        <div class="mpos-nocaja-sub">Abra una sesión de caja antes de usar el POS.</div>
+        <a href="/ventas/caja" class="mpos-cobrar-btn" style="text-decoration:none;display:inline-block;padding:14px 24px;width:auto">Ir a Gestión de Caja</a>
+    </div>
+}
+else
+{
+    <div class="mpos-shell">
+
+        <!-- HEADER -->
+        <div class="mpos-header">
+            <div style="overflow:hidden;flex:1;min-width:0">
+                <div class="mpos-header-title">POS</div>
+                <div class="mpos-header-sub">
+                    @(_sesion.TerminalNombre != null && _sesion.TerminalNombre != "" ? _sesion.TerminalNombre : (_sesion.BodegaNombre ?? "General"))
+                    @if (!string.IsNullOrEmpty(_sesion.SucursalNombre))
+                    { <span> · @_sesion.SucursalNombre</span> }
+                </div>
+            </div>
+            <button class="mpos-header-close" title="Cerrar POS Móvil" @onclick='() => Nav.NavigateTo("/ventas/pos")'>✕</button>
+        </div>
+
+        <!-- BÚSQUEDA CLIENTE (colapsable) -->
+        <div class="mpos-client-bar" style="padding-top:8px">
+            <input class="mpos-client-input"
+                   placeholder="👤 Buscar cliente (mín. 2 caracteres)..."
+                   @bind="_busquedaCliente" @oninput="BuscarCliente" />
+            @if (_clientesBusq.Count > 0)
+            {
+                <div class="mpos-client-dropdown">
+                    @foreach (var c in _clientesBusq)
+                    {
+                        <div class="mpos-client-item" @onclick="() => SeleccionarCliente(c)">
+                            <strong>@c.Identificacion</strong> — @c.NombreCompleto
+                        </div>
+                    }
+                </div>
+            }
+            @if (_clienteSeleccionado != null)
+            {
+                <span class="mpos-client-selected">✔ @_clienteSeleccionado.NombreCompleto</span>
+            }
+        </div>
+
+        <!-- BÚSQUEDA PRODUCTO -->
+        <div class="mpos-search" style="position:relative">
+            <span class="mpos-search-icon">🔍</span>
+            <input placeholder="Buscar por código o nombre..."
+                   @bind="_busquedaProd" @oninput="BuscarProducto"
+                   @onkeydown="OnBusquedaKeyDown" />
+            @if (!string.IsNullOrEmpty(_busquedaProd))
+            {
+                <button class="mpos-search-clear" @onclick="LimpiarBusqueda">✕</button>
+            }
+            @if (_productosBusq.Count > 0)
+            {
+                <div class="mpos-results-dropdown">
+                    @foreach (var p in _productosBusq)
+                    {
+                        <div class="mpos-result-item" @onclick="() => AgregarProducto(p)">
+                            <div>
+                                <div class="mpos-result-name">@p.Nombre</div>
+                                <div class="mpos-result-code">@p.Codigo</div>
+                            </div>
+                            <div style="text-align:right">
+                                <div class="mpos-result-price">$@p.PrecioVenta.ToString("N2")</div>
+                                <div class="mpos-result-stock">Stock: @p.StockActual.ToString("N2")</div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <!-- GRID DE PRODUCTOS (últimos buscados / recientes) -->
+        <div class="mpos-products" @onclick="CerrarDropdowns">
+            @if (_productosRecientes.Count == 0 && string.IsNullOrEmpty(_busquedaProd))
+            {
+                <div style="text-align:center;padding:40px 20px;color:var(--text-muted)">
+                    <div style="font-size:40px;margin-bottom:12px">🔍</div>
+                    <div style="font-size:15px">Busca un producto para comenzar</div>
+                </div>
+            }
+            else
+            {
+                <div class="mpos-grid">
+                    @foreach (var p in _productosRecientes)
+                    {
+                        var enCarrito = _carrito.FirstOrDefault(x => x.ProductoId == p.Id);
+                        <div class="mpos-product-card" @onclick="() => AgregarProducto(p)">
+                            @if (enCarrito != null)
+                            {
+                                <span class="mpos-product-badge">@enCarrito.Cantidad.ToString("G")</span>
+                            }
+                            <div class="mpos-product-icon">📦</div>
+                            <div class="mpos-product-name">@p.Nombre</div>
+                            <div class="mpos-product-code">@p.Codigo</div>
+                            <div class="mpos-product-price">$@p.PrecioVenta.ToString("N2")</div>
+                            <div class="mpos-product-stock">Stock: @p.StockActual.ToString("N2")</div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <!-- BARRA INFERIOR DE CARRITO -->
+        @if (_carrito.Count > 0)
+        {
+            var barTotal = CalcularTotal();
+            <div class="mpos-cart-bar" @onclick="AbrirDrawer">
+                <span class="mpos-cart-bar-badge">@_carrito.Count</span>
+                <span class="mpos-cart-bar-label">Ver pedido</span>
+                <span class="mpos-cart-bar-total">$@barTotal.ToString("N2")</span>
+            </div>
+        }
+
+    </div>
+
+    <!-- DRAWER: Orden -->
+    @if (_mostrarDrawer)
+    {
+        var drawerSubtotal  = CalcularSubtotal();
+        var drawerDescuento = CalcularDescuento();
+        var drawerImpuesto  = CalcularImpuesto();
+        var drawerTotal     = CalcularTotal();
+        <div class="mpos-drawer-overlay" @onclick="CerrarDrawer">
+            <div class="mpos-drawer" @onclick:stopPropagation="true">
+                <div class="mpos-drawer-handle"><div class="mpos-drawer-handle-bar"></div></div>
+                <div class="mpos-drawer-header">
+                    <span class="mpos-drawer-header-title">Pedido (@_carrito.Count artículo@(_carrito.Count == 1 ? "" : "s"))</span>
+                    <button class="mpos-drawer-close" @onclick="CerrarDrawer">✕</button>
+                </div>
+                <div class="mpos-drawer-body">
+                    @foreach (var item in _carrito)
+                    {
+                        var lineTot = CalcularTotalLinea(item);
+                        <div class="mpos-order-line">
+                            <div class="mpos-order-line-info">
+                                <div class="mpos-order-line-name">@item.ProductoNombre</div>
+                                <div class="mpos-order-line-price">$@item.PrecioUnitario.ToString("N2") c/u</div>
+                            </div>
+                            <div class="mpos-order-line-controls">
+                                <button class="mpos-qty-btn" @onclick="() => DecrementarCantidad(item)">−</button>
+                                <span class="mpos-qty-val">@item.Cantidad.ToString("G")</span>
+                                <button class="mpos-qty-btn" @onclick="() => IncrementarCantidad(item)">+</button>
+                                <button class="mpos-del-btn" @onclick="() => QuitarDelCarrito(item)">✕</button>
+                            </div>
+                            <div class="mpos-order-line-total">$@lineTot.ToString("N2")</div>
+                        </div>
+                    }
+                </div>
+                <div class="mpos-totals">
+                    <div class="mpos-totals-row"><span>Subtotal</span><span>$@drawerSubtotal.ToString("N2")</span></div>
+                    @if (drawerDescuento > 0)
+                    {
+                        <div class="mpos-totals-row"><span>Descuento</span><span>-$@drawerDescuento.ToString("N2")</span></div>
+                    }
+                    <div class="mpos-totals-row"><span>IVA (@(_ivaDefault)%)</span><span>$@drawerImpuesto.ToString("N2")</span></div>
+                    <div class="mpos-totals-row grand"><span>TOTAL</span><span>$@drawerTotal.ToString("N2")</span></div>
+                    <button class="mpos-cobrar-btn" @onclick="AbrirPago" disabled="@(_carrito.Count == 0)">
+                        COBRAR $@drawerTotal.ToString("N2")
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- MODAL: Pago -->
+    @if (_mostrarPago)
+    {
+        var paySubtotal  = CalcularSubtotal();
+        var payDescuento = CalcularDescuento();
+        var payImpuesto  = CalcularImpuesto();
+        var payTotal     = CalcularTotal();
+        decimal payCambio = _montoPagado > 0 ? _montoPagado - payTotal : 0;
+        <div class="mpos-pay-overlay" @onclick="CerrarPago">
+            <div class="mpos-pay-modal" @onclick:stopPropagation="true">
+                <div class="mpos-pay-header">
+                    <span class="mpos-pay-title">Cobro</span>
+                    <button class="mpos-drawer-close" @onclick="CerrarPago">✕</button>
+                </div>
+                <div class="mpos-pay-body">
+
+                    <!-- Resumen totales -->
+                    <div style="background:var(--surface-alt);border-radius:12px;padding:14px">
+                        <div class="mpos-totals-row"><span>Subtotal</span><span>$@paySubtotal.ToString("N2")</span></div>
+                        @if (payDescuento > 0)
+                        {
+                            <div class="mpos-totals-row"><span>Descuento</span><span>-$@payDescuento.ToString("N2")</span></div>
+                        }
+                        <div class="mpos-totals-row"><span>IVA (@(_ivaDefault)%)</span><span>$@payImpuesto.ToString("N2")</span></div>
+                        <div class="mpos-totals-row grand" style="font-size:22px"><span>TOTAL</span><span>$@payTotal.ToString("N2")</span></div>
+                    </div>
+
+                    <!-- Método de pago -->
+                    <div>
+                        <div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px">Forma de pago</div>
+                        <div class="mpos-pay-methods">
+                            <button class="mpos-pay-pill @(_formaPago == "EFECTIVO" ? "active" : "")"
+                                    @onclick='() => _formaPago = "EFECTIVO"'>💵 Efectivo</button>
+                            <button class="mpos-pay-pill @(_formaPago == "TARJETA" ? "active" : "")"
+                                    @onclick='() => _formaPago = "TARJETA"'>💳 Tarjeta</button>
+                            <button class="mpos-pay-pill @(_formaPago == "TRANSFERENCIA" ? "active" : "")"
+                                    @onclick='() => _formaPago = "TRANSFERENCIA"'>🏦 Transfer.</button>
+                        </div>
+                    </div>
+
+                    <!-- Monto recibido -->
+                    <div>
+                        <div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px">Monto recibido ($)</div>
+                        <input style="width:100%;box-sizing:border-box;background:var(--bg);border:1.5px solid var(--border);color:var(--text);border-radius:10px;padding:13px 16px;font-size:20px;font-weight:700;outline:none;text-align:right"
+                               type="number" min="0" step="0.01"
+                               @bind="_montoPagado" @oninput="StateHasChanged" />
+                    </div>
+
+                    <!-- Cambio / falta -->
+                    @if (_formaPago == "EFECTIVO" && _montoPagado > 0)
+                    {
+                        <div class="mpos-cambio-box" style="background:@(payCambio < 0 ? "rgba(239,68,68,0.1)" : "rgba(0,201,167,0.1)");border:1.5px solid @(payCambio < 0 ? "var(--danger)" : "var(--success)")">
+                            <div class="mpos-cambio-label">@(payCambio < 0 ? "Falta" : "Cambio")</div>
+                            <div class="mpos-cambio-value" style="color:@(payCambio < 0 ? "var(--danger)" : "var(--success)")">
+                                $@Math.Abs(payCambio).ToString("N2")
+                            </div>
+                        </div>
+                    }
+
+                    <!-- Sucursal -->
+                    <div>
+                        <div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px">Sucursal emisora</div>
+                        <select style="width:100%;background:var(--bg);border:1.5px solid var(--border);color:var(--text);border-radius:10px;padding:11px 14px;font-size:14px"
+                                value="@_sucursalId" @onchange="OnSucursalChanged">
+                            <option value="0">— Sin sucursal —</option>
+                            @foreach (var s in _sucursales)
+                            {
+                                <option value="@s.Id">@s.CodigoEstablecimiento-@s.PuntoEmision · @s.Nombre</option>
+                            }
+                        </select>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(_msg))
+                    {
+                        <div class="mpos-alert">@_msg</div>
+                    }
+
+                    <button class="mpos-cobrar-btn" @onclick="Cobrar" disabled="@_cobrando">
+                        @(_cobrando ? "Procesando..." : "CONFIRMAR COBRO")
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- MODAL: Venta exitosa -->
+    @if (_mostrarExito)
+    {
+        <div style="position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:600;display:flex;align-items:center;justify-content:center;padding:20px">
+            <div style="background:var(--surface);border-radius:18px;padding:32px 24px;max-width:340px;width:100%;text-align:center">
+                <div style="font-size:60px;margin-bottom:16px">✅</div>
+                <div style="font-size:20px;font-weight:700;margin-bottom:8px">¡Venta registrada!</div>
+                <div style="font-size:28px;font-weight:700;color:var(--primary);margin-bottom:6px">@_ultimoNumero</div>
+                <div style="color:var(--text-muted);margin-bottom:24px">
+                    Total cobrado: $@_ultimoTotal.ToString("N2")
+                </div>
+                <button class="mpos-cobrar-btn" @onclick="NuevaVenta">Nueva Venta</button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private bool          _cargando = true;
+    private SesionCaja?   _sesion;
+    private List<Producto>  _productosBusq    = new();
+    private List<Producto>  _productosRecientes = new();
+    private List<Cliente>   _clientesBusq     = new();
+    private List<Bodega>    _bodegas          = new();
+    private List<Sucursal>  _sucursales       = new();
+    private Cliente?        _clienteSeleccionado;
+    private List<DetalleFactura> _carrito     = new();
+
+    private string  _busquedaProd    = string.Empty;
+    private string  _busquedaCliente = string.Empty;
+    private string  _formaPago       = "EFECTIVO";
+    private decimal _montoPagado     = 0;
+    private int     _bodegaId        = 0;
+    private decimal _ivaDefault      = 15;
+    private int     _sucursalId      = 0;
+    private string  _sucursalNombre  = string.Empty;
+    private int     _sucursalIdPrincipal = 0;
+
+    private bool    _cobrando;
+    private bool    _mostrarDrawer;
+    private bool    _mostrarPago;
+    private bool    _mostrarExito;
+    private string  _msg          = string.Empty;
+    private string  _ultimoNumero = string.Empty;
+    private decimal _ultimoTotal  = 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cargando = true;
+        await Task.WhenAll(CargarSesion(), CargarBodegas(), CargarSucursales());
+        _cargando = false;
+    }
+
+    private async Task CargarSesion()
+    {
+        var r = await CajaSvc.GetSesionActivaAsync(Session.UsuarioId);
+        if (r.IsSuccess) _sesion = r.Data;
+    }
+
+    private async Task CargarBodegas()
+    {
+        var r = await BodegaSvc.GetAllAsync();
+        if (r.IsSuccess) _bodegas = r.Data!;
+    }
+
+    private async Task CargarSucursales()
+    {
+        var r = await SucursalSvc.GetAllAsync();
+        if (!r.IsSuccess) return;
+        _sucursales = r.Data!.Where(s => s.Activo).ToList();
+        var principal = _sucursales.FirstOrDefault(s => s.EsPrincipal) ?? _sucursales.FirstOrDefault();
+        if (principal != null)
+        {
+            _sucursalId          = principal.Id;
+            _sucursalNombre      = principal.Nombre;
+            _sucursalIdPrincipal = principal.Id;
+            if (principal.BodegaPrincipalId.HasValue)
+                _bodegaId = principal.BodegaPrincipalId.Value;
+        }
+    }
+
+    private void OnSucursalChanged(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var id)) return;
+        _sucursalId = id;
+        var s = _sucursales.FirstOrDefault(x => x.Id == id);
+        _sucursalNombre = s?.Nombre ?? string.Empty;
+        if (s?.BodegaPrincipalId.HasValue == true)
+            _bodegaId = s.BodegaPrincipalId.Value;
+    }
+
+    private async Task BuscarProducto(ChangeEventArgs e)
+    {
+        _busquedaProd = e.Value?.ToString() ?? string.Empty;
+        if (_busquedaProd.Length < 2) { _productosBusq.Clear(); return; }
+        var r = await ProductoSvc.SearchAsync(_busquedaProd);
+        if (r.IsSuccess) _productosBusq = r.Data ?? new();
+    }
+
+    private async Task BuscarCliente(ChangeEventArgs e)
+    {
+        _busquedaCliente = e.Value?.ToString() ?? string.Empty;
+        if (_busquedaCliente.Length < 2) { _clientesBusq.Clear(); return; }
+        var r = await ClienteSvc.SearchAsync(_busquedaCliente);
+        if (r.IsSuccess) _clientesBusq = r.Data ?? new();
+    }
+
+    private void SeleccionarCliente(Cliente c)
+    {
+        _clienteSeleccionado = c;
+        _busquedaCliente = c.NombreCompleto;
+        _clientesBusq.Clear();
+    }
+
+    private void OnBusquedaKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") LimpiarBusqueda();
+    }
+
+    private void LimpiarBusqueda()
+    {
+        _busquedaProd = string.Empty;
+        _productosBusq.Clear();
+    }
+
+    private void CerrarDropdowns()
+    {
+        _productosBusq.Clear();
+        _clientesBusq.Clear();
+    }
+
+    private void AgregarProducto(Producto p)
+    {
+        _productosBusq.Clear();
+        _busquedaProd = string.Empty;
+
+        // Mantener grid de recientes (máx 10)
+        if (!_productosRecientes.Any(x => x.Id == p.Id))
+        {
+            _productosRecientes.Insert(0, p);
+            if (_productosRecientes.Count > 10)
+                _productosRecientes.RemoveAt(_productosRecientes.Count - 1);
+        }
+
+        var existente = _carrito.FirstOrDefault(x => x.ProductoId == p.Id);
+        if (existente != null)
+        {
+            existente.Cantidad += 1;
+        }
+        else
+        {
+            _carrito.Add(new DetalleFactura
+            {
+                ProductoId          = p.Id,
+                ProductoCodigo      = p.Codigo,
+                ProductoNombre      = p.Nombre,
+                Cantidad            = 1,
+                PrecioUnitario      = p.PrecioVenta,
+                CostoUnitario       = p.CostoPromedio,
+                PorcentajeDescuento = 0,
+                PorcentajeImpuesto  = _ivaDefault
+            });
+        }
+    }
+
+    private void QuitarDelCarrito(DetalleFactura item) => _carrito.Remove(item);
+    private void IncrementarCantidad(DetalleFactura item) => item.Cantidad += 1;
+    private void DecrementarCantidad(DetalleFactura item)
+    {
+        if (item.Cantidad > 1) item.Cantidad -= 1;
+        else _carrito.Remove(item);
+    }
+
+    private decimal CalcularTotalLinea(DetalleFactura d)
+    {
+        var sub  = d.Cantidad * d.PrecioUnitario;
+        var desc = sub * d.PorcentajeDescuento / 100;
+        var net  = sub - desc;
+        return net + net * d.PorcentajeImpuesto / 100;
+    }
+
+    private decimal CalcularSubtotal()  => _carrito.Sum(d => d.Cantidad * d.PrecioUnitario);
+    private decimal CalcularDescuento() => _carrito.Sum(d => d.Cantidad * d.PrecioUnitario * d.PorcentajeDescuento / 100);
+    private decimal CalcularImpuesto()  => _carrito.Sum(d =>
+    {
+        var net = d.Cantidad * d.PrecioUnitario * (1 - d.PorcentajeDescuento / 100);
+        return net * d.PorcentajeImpuesto / 100;
+    });
+    private decimal CalcularTotal() => _carrito.Sum(d => CalcularTotalLinea(d));
+
+    private void AbrirDrawer()  { _mostrarDrawer = true; }
+    private void CerrarDrawer() { _mostrarDrawer = false; }
+    private void AbrirPago()    { _mostrarDrawer = false; _mostrarPago = true; _msg = string.Empty; }
+    private void CerrarPago()   { _mostrarPago = false; }
+
+    private async Task Cobrar()
+    {
+        _msg = string.Empty;
+        if (_carrito.Count == 0) { _msg = "El carrito está vacío."; return; }
+        if (_bodegaId <= 0)      { _msg = "Seleccione la bodega.";  return; }
+
+        if (_clienteSeleccionado == null)
+        {
+            var rc = await ClienteSvc.SearchAsync("CONSUMIDOR FINAL");
+            if (rc.IsSuccess && rc.Data?.Count > 0)
+                _clienteSeleccionado = rc.Data.First();
+        }
+        if (_clienteSeleccionado == null) { _msg = "Seleccione un cliente."; return; }
+
+        _cobrando = true;
+        var factura = new Factura
+        {
+            ClienteId    = _clienteSeleccionado.Id,
+            UsuarioId    = Session.UsuarioId,
+            BodegaId     = _bodegaId,
+            SesionCajaId = _sesion?.Id,
+            SucursalId   = _sucursalId > 0 ? _sucursalId : null,
+            Origen       = "POS",
+            TipoPago     = "CONTADO",
+            DiasCredito  = 0,
+            FormaPago    = _formaPago,
+            MontoPagado  = _montoPagado > 0 ? _montoPagado : CalcularTotal(),
+            Detalle      = _carrito.ToList()
+        };
+
+        var r = await FacturaSvc.InsertAsync(factura);
+        _cobrando = false;
+
+        if (r.IsSuccess)
+        {
+            _ultimoNumero = r.Data.Numero;
+            _ultimoTotal  = CalcularTotal();
+            _mostrarPago  = false;
+            _mostrarExito = true;
+        }
+        else
+        {
+            _msg = r.ErrorMessage ?? "Error al procesar.";
+        }
+    }
+
+    private void NuevaVenta()
+    {
+        _mostrarExito        = false;
+        _mostrarDrawer       = false;
+        _mostrarPago         = false;
+        _carrito.Clear();
+        _busquedaProd        = string.Empty;
+        _busquedaCliente     = string.Empty;
+        _clienteSeleccionado = null;
+        _montoPagado         = 0;
+        _msg                 = string.Empty;
+        _sucursalId          = _sucursalIdPrincipal;
+        _sucursalNombre      = _sucursales.FirstOrDefault(s => s.Id == _sucursalIdPrincipal)?.Nombre ?? string.Empty;
+    }
+}

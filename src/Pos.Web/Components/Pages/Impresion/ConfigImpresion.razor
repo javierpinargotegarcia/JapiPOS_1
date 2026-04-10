@@ -1,0 +1,837 @@
+@page "/sistema/impresion"
+@using Pos.Web.Core.Impresion
+@inject IImpresionRepository Repo
+@inject ImpresionService     ImpSvc
+@inject IJSRuntime           JS
+@inject SessionContext        Session
+@implements IAsyncDisposable
+
+<PageTitle>Configuración de Impresión — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">🖨️ Configuración de Impresión</div>
+        <div class="page-subtitle">Plantillas HTML por tipo de impresora · Asignación por terminal · Vista previa sin impresora</div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")" style="margin-bottom:16px">@_msg</div>
+}
+
+<!-- ── Pestañas ──────────────────────────────────────────────────────────── -->
+<div style="display:flex;gap:4px;margin-bottom:20px;border-bottom:2px solid #1A2F50;padding-bottom:0">
+    @foreach (var tab in _tabs)
+    {
+        var activa = _tabActiva == tab.Key;
+        <button @onclick="() => CambiarTab(tab.Key)"
+                style="padding:8px 18px;border:none;border-radius:6px 6px 0 0;cursor:pointer;
+                       font-weight:@(activa?"700":"400");font-size:13px;
+                       background:@(activa?"#1e3a5f":"#0D1B2A");color:@(activa?"#fff":"#6B8AAB");
+                       border-bottom:@(activa?"3px solid #1e3a5f":"3px solid transparent")">
+            @tab.Value
+        </button>
+    }
+</div>
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     TAB 1 — PLANTILLAS
+     ════════════════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "plantillas")
+{
+    <!-- Toolbar -->
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+        <select class="form-select" style="width:200px" @bind="_filtroTipoDoc">
+            <option value="">— Todos los documentos —</option>
+            @foreach (var t in _tiposDoc)
+            {
+                <option value="@t.Codigo">@t.Descripcion</option>
+            }
+        </select>
+        <button class="btn btn-primary btn-sm" style="font-size:12px"
+                @onclick="() => AbrirFormulario(null)">
+            ＋ Nueva Plantilla
+        </button>
+    </div>
+
+    <!-- Lista de plantillas agrupadas por TipoDocumento -->
+    @foreach (var grupo in _plantillas
+        .Where(p => string.IsNullOrEmpty(_filtroTipoDoc) || p.TipoDocumento == _filtroTipoDoc)
+        .GroupBy(p => p.TipoDocumentoDesc)
+        .OrderBy(g => g.Key))
+    {
+        <div style="font-weight:700;font-size:13px;color:#00C9A7;margin:16px 0 8px;
+                    border-bottom:2px solid #1A2F50;padding-bottom:4px">
+            @grupo.Key
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-bottom:8px">
+            @foreach (var p in grupo.OrderByDescending(x => x.EsPredeterminada).ThenBy(x => x.Nombre))
+            {
+                var editando = _editId == p.Id;
+                <div style="border:1px solid @(editando?"#3b82f6":"#1A2F50");border-radius:8px;
+                            background:@(editando?"#1A2F50":"#111F35");padding:14px;
+                            box-shadow:@(editando?"0 0 0 2px rgba(59,130,246,.3)":"none")">
+                    <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
+                        <div style="flex:1">
+                            <div style="font-weight:600;font-size:13px;color:#E2EEFF">
+                                @p.Nombre
+                                @if (p.EsPredeterminada)
+                                {
+                                    <span style="font-size:10px;background:#1A3060;color:#60a5fa;
+                                                 padding:1px 6px;border-radius:10px;margin-left:6px">Predeterminada</span>
+                                }
+                                @if (!p.Activo)
+                                {
+                                    <span style="font-size:10px;background:#fee2e2;color:#dc2626;
+                                                 padding:1px 6px;border-radius:10px;margin-left:4px">Inactiva</span>
+                                }
+                            </div>
+                            <div style="font-size:11px;color:#6B8AAB;margin-top:3px">
+                                @PlantillaImpresion.EtiquetaTipoImpresora(p.TipoImpresora) · @p.TamanoPapelMm mm
+                            </div>
+                            <div style="font-size:11px;color:#6B8AAB;margin-top:2px">
+                                Creada: @p.FechaCreacion.ToString("dd/MM/yyyy")
+                                @if (p.FechaModificacion.HasValue)
+                                {
+                                    <span> · Mod: @p.FechaModificacion.Value.ToString("dd/MM/yyyy")</span>
+                                }
+                            </div>
+                        </div>
+                        <!-- Acciones -->
+                        <div style="display:flex;flex-direction:column;gap:4px;min-width:88px">
+                            <button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 8px"
+                                    @onclick="() => AbrirFormulario(p.Id)">✏ Editar</button>
+                            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px"
+                                    @onclick="() => VistaPreviaAsync(p.Id)">👁 Preview</button>
+                            @if (!p.EsPredeterminada && p.Activo)
+                            {
+                                <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;color:#059669"
+                                        @onclick="() => SetPredeterminadaAsync(p.Id, p.TipoDocumento)">⭐ Predeterminar</button>
+                            }
+                            <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;color:#dc2626"
+                                    @onclick="() => EliminarAsync(p.Id)">🗑 Eliminar</button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    @if (!_plantillas.Any(p => string.IsNullOrEmpty(_filtroTipoDoc) || p.TipoDocumento == _filtroTipoDoc))
+    {
+        <div style="text-align:center;padding:40px;color:#6B8AAB;font-size:14px">
+            No hay plantillas. Crea la primera con <strong>+ Nueva Plantilla</strong>.
+        </div>
+    }
+}
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     TAB 2 — ASIGNACIÓN POR TERMINAL
+     ════════════════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "asignacion")
+{
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+        <div style="font-size:13px;color:#475569">
+            Asigna qué plantilla se usa en cada terminal para cada tipo de documento.
+            La fila <strong>Global</strong> aplica cuando un terminal no tiene asignación propia.
+        </div>
+        <button class="btn btn-primary btn-sm" @onclick="AbrirNuevaAsignacion">＋ Nueva Asignación</button>
+    </div>
+
+    <div class="card">
+        <table style="width:100%;border-collapse:collapse">
+            <thead>
+                <tr style="background:#1e3a5f;color:#fff">
+                    <th style="padding:10px 12px;font-size:12px">Terminal</th>
+                    <th style="padding:10px 12px;font-size:12px">Tipo Documento</th>
+                    <th style="padding:10px 12px;font-size:12px">Plantilla</th>
+                    <th style="padding:10px 12px;font-size:12px">Impresora</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Auto-Print</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Copias</th>
+                    <th style="padding:10px 12px;text-align:center;font-size:12px">Acción</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var cfg in _configs.OrderBy(c => c.TipoDocumento).ThenBy(c => c.TerminalId))
+                {
+                    var editCfg = _editCfgId == cfg.Id;
+                    <tr style="border-bottom:1px solid #1A2F50;background:@(editCfg?"#1A2F50":"#111F35")">
+                        <td style="padding:10px 12px;color:#E2EEFF;font-size:12px">
+                            @if (cfg.TerminalId == null)
+                            {
+                                <span style="background:#0A2A1A;color:#00C9A7;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600">🌐 Global</span>
+                            }
+                            else
+                            {
+                                <span>@cfg.TerminalLabel</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;color:#E2EEFF;font-size:12px">@cfg.TipoDocumentoDesc</td>
+                        <td style="padding:10px 12px;font-size:12px">
+                            @if (editCfg)
+                            {
+                                <select class="form-select form-select-sm" @bind="_cfgPlantillaId">
+                                    @foreach (var pl in _plantillas.Where(p => p.TipoDocumento == cfg.TipoDocumento && p.Activo))
+                                    {
+                                        <option value="@pl.Id">@pl.Nombre</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                <span style="color:#E2EEFF">@cfg.PlantillaNombre</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;font-size:11px;color:#6B8AAB">
+                            @PlantillaImpresion.EtiquetaTipoImpresora(cfg.TipoImpresora ?? "")
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editCfg)
+                            {
+                                <input type="checkbox" @bind="_cfgImprimirAuto" />
+                            }
+                            else
+                            {
+                                <span style="color:@(cfg.ImprimirAuto?"#059669":"#94a3b8")">
+                                    @(cfg.ImprimirAuto ? "✓ Sí" : "No")
+                                </span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editCfg)
+                            {
+                                <input type="number" class="form-control form-control-sm"
+                                       style="width:55px;text-align:center;margin:auto"
+                                       min="1" max="5" @bind="_cfgCopias" />
+                            }
+                            else
+                            {
+                                <span style="color:#E2EEFF">@cfg.Copias</span>
+                            }
+                        </td>
+                        <td style="padding:10px 12px;text-align:center">
+                            @if (editCfg)
+                            {
+                                <div style="display:flex;gap:4px;justify-content:center">
+                                    <button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 10px"
+                                            @onclick="() => GuardarConfigAsync(cfg)">✓</button>
+                                    <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px"
+                                            @onclick="() => _editCfgId = null">✗</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <div style="display:flex;gap:4px;justify-content:center">
+                                    <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px"
+                                            @onclick="() => AbrirEditConfig(cfg)">✏</button>
+                                    <button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;color:#dc2626"
+                                            @onclick="() => EliminarConfigAsync(cfg.Id)">🗑</button>
+                                </div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!_configs.Any())
+        {
+            <div style="text-align:center;padding:30px;color:#6B8AAB;font-size:13px">
+                No hay asignaciones. Usa <strong>+ Nueva Asignación</strong>.
+            </div>
+        }
+    </div>
+
+    <!-- Formulario nueva asignación -->
+    @if (_nuevaAsignacionVisible)
+    {
+        <div class="card" style="margin-top:16px;max-width:620px;border:2px solid #3b82f6;background:#111F35">
+            <div style="font-weight:700;font-size:14px;margin-bottom:14px">Nueva Asignación</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div>
+                    <label style="font-size:12px;font-weight:600;color:#6B8AAB">Terminal</label>
+                    <select class="form-select" @bind="_nuevaCfg_TipoDoc">
+                        <option value="">— Documento —</option>
+                        @foreach (var td in _tiposDoc)
+                        {
+                            <option value="@td.Codigo">@td.Descripcion</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px;font-weight:600;color:#6B8AAB">Tipo de Documento</label>
+                    <select class="form-select" @bind="_nuevaCfg_PlantillaId">
+                        <option value="0">— Plantilla —</option>
+                        @foreach (var pl in _plantillas.Where(p => p.Activo && (string.IsNullOrEmpty(_nuevaCfg_TipoDoc) || p.TipoDocumento == _nuevaCfg_TipoDoc)))
+                        {
+                            <option value="@pl.Id">@pl.Nombre (@pl.TipoDocumentoDesc)</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px;font-weight:600;color:#6B8AAB">Alcance</label>
+                    <select class="form-select" @bind="_nuevaCfg_EsGlobal_Str">
+                        <option value="global">🌐 Global (todos los terminales)</option>
+                        <option value="terminal">Terminal específico (escribir ID)</option>
+                    </select>
+                </div>
+                @if (_nuevaCfg_EsGlobal_Str == "terminal")
+                {
+                    <div>
+                        <label style="font-size:12px;font-weight:600;color:#6B8AAB">ID Terminal</label>
+                        <input type="number" class="form-control" @bind="_nuevaCfg_TerminalId" min="1" />
+                    </div>
+                }
+                <div style="display:flex;align-items:center;gap:10px">
+                    <label style="font-size:12px;font-weight:600;color:#6B8AAB">
+                        <input type="checkbox" @bind="_nuevaCfg_Auto" style="margin-right:6px" />
+                        Impresión automática silenciosa
+                    </label>
+                </div>
+                <div>
+                    <label style="font-size:12px;font-weight:600;color:#6B8AAB">Copias</label>
+                    <input type="number" class="form-control" @bind="_nuevaCfg_Copias" min="1" max="5" style="width:80px" />
+                </div>
+            </div>
+            <div style="margin-top:14px;display:flex;gap:8px">
+                <button class="btn btn-primary btn-sm" @onclick="GuardarNuevaAsignacionAsync">💾 Guardar</button>
+                <button class="btn btn-secondary btn-sm" @onclick="() => _nuevaAsignacionVisible=false">Cancelar</button>
+            </div>
+        </div>
+    }
+}
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     TAB 3 — VARIABLES DISPONIBLES (referencia)
+     ════════════════════════════════════════════════════════════════════════ -->
+@if (_tabActiva == "variables")
+{
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:16px">
+        @foreach (var grupo in _variablesReferencia)
+        {
+            <div class="card">
+                <div style="font-weight:700;font-size:13px;color:#00C9A7;margin-bottom:12px">
+                    @grupo.Key
+                </div>
+                <table style="width:100%;border-collapse:collapse">
+                    <thead>
+                        <tr style="background:#0D1B2A">
+                            <th style="padding:6px 10px;text-align:left;font-size:11px;color:#6B8AAB">Variable</th>
+                            <th style="padding:6px 10px;text-align:left;font-size:11px;color:#6B8AAB">Descripción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var v in grupo.Value)
+                        {
+                            <tr style="border-bottom:1px solid #1A2F50">
+                                <td style="padding:5px 10px">
+                                    <code style="font-size:11px;color:#60a5fa;background:#1A2F50;padding:2px 6px;border-radius:3px">
+                                        {{@v.Nombre}}
+                                    </code>
+                                </td>
+                                <td style="padding:5px 10px;font-size:11px;color:#6B8AAB">@v.Desc</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     MODAL / PANEL: EDITOR DE PLANTILLA
+     ════════════════════════════════════════════════════════════════════════ -->
+@if (_mostrarEditor)
+{
+    <!-- Overlay -->
+    <div style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000"
+         @onclick="CerrarEditor"></div>
+
+    <!-- Panel editor (slide-in derecha) -->
+    <div style="position:fixed;top:0;right:0;width:min(900px,92vw);height:100vh;
+                background:#111F35;z-index:1001;overflow-y:auto;box-shadow:-4px 0 24px rgba(0,0,0,.6);
+                display:flex;flex-direction:column">
+
+        <!-- Cabecera -->
+        <div style="background:#1e3a5f;color:#fff;padding:16px 20px;display:flex;
+                    justify-content:space-between;align-items:center;flex-shrink:0">
+            <div>
+                <div style="font-size:16px;font-weight:700">
+                    @(_editId == null ? "Nueva Plantilla" : "Editar Plantilla")
+                </div>
+                <div style="font-size:11px;color:#93c5fd">Variables: use {{NombreVariable}}</div>
+            </div>
+            <button @onclick="CerrarEditor"
+                    style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;padding:4px 8px">✕</button>
+        </div>
+
+        <!-- Formulario -->
+        <div style="padding:20px;flex:1">
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin-bottom:14px">
+                <div style="grid-column:1/3">
+                    <label style="font-size:11px;font-weight:600;color:#6B8AAB">Nombre *</label>
+                    <input class="form-control" @bind="_form.Nombre" placeholder="Ej: Ticket POS 80mm — Factura" />
+                </div>
+                <div>
+                    <label style="font-size:11px;font-weight:600;color:#6B8AAB">Tipo de Documento *</label>
+                    <select class="form-select" @bind="_form.TipoDocumento">
+                        <option value="">— Seleccionar —</option>
+                        @foreach (var t in _tiposDoc)
+                        {
+                            <option value="@t.Codigo">@t.Descripcion</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px;font-weight:600;color:#6B8AAB">Tipo de Impresora *</label>
+                    <select class="form-select" @bind="_form.TipoImpresora" @bind:after="SincronizarTamano">
+                        <option value="POS_80MM">🖨 POS Térmica 80 mm</option>
+                        <option value="POS_58MM">🖨 POS Térmica 58 mm</option>
+                        <option value="A4">📄 Hoja A4</option>
+                        <option value="A5">📄 Hoja A5</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px;font-weight:600;color:#6B8AAB">Ancho del papel (mm)</label>
+                    <input type="number" class="form-control" @bind="_form.TamanoPapelMm" min="50" max="300" />
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
+                    <label style="font-size:11px;cursor:pointer">
+                        <input type="checkbox" @bind="_form.EsPredeterminada" style="margin-right:5px" />
+                        Plantilla predeterminada
+                    </label>
+                    <label style="font-size:11px;cursor:pointer">
+                        <input type="checkbox" @bind="_form.IncluirLogo" style="margin-right:5px" />
+                        Incluir logo de empresa
+                    </label>
+                    <label style="font-size:11px;cursor:pointer">
+                        <input type="checkbox" @bind="_form.Activo" style="margin-right:5px" />
+                        Activa
+                    </label>
+                </div>
+            </div>
+
+            <!-- Editor HTML -->
+            <label style="font-size:11px;font-weight:600;color:#6B8AAB;display:block;margin-bottom:6px">
+                Contenido HTML de la plantilla
+                <span style="font-weight:400;color:#6B8AAB"> — Use {{Variable}} para sustituir datos del documento</span>
+            </label>
+            <textarea @bind="_form.ContenidoHtml"
+                      style="width:100%;height:380px;font-family:'Courier New',monospace;font-size:12px;
+                             padding:10px;border:1px solid #1A2F50;border-radius:6px;
+                             color:#E2EEFF;background:#0D1B2A;line-height:1.5;
+                             resize:vertical;tab-size:2"></textarea>
+        </div>
+
+        <!-- Footer de acciones -->
+        <div style="padding:16px 20px;border-top:1px solid #1A2F50;display:flex;gap:10px;
+                    background:#0D1B2A;flex-shrink:0;flex-wrap:wrap">
+            <button class="btn btn-primary" @onclick="GuardarPlantillaAsync" disabled="@_guardando">
+                @(_guardando ? "⏳ Guardando..." : "💾 Guardar Plantilla")
+            </button>
+            <button class="btn btn-secondary" @onclick="() => VistaPreviaHtmlAsync(_form.ContenidoHtml)">
+                👁 Vista Previa
+            </button>
+            <button class="btn btn-secondary" @onclick="() => ImprimirPruebaAsync(_form.ContenidoHtml)">
+                🖨 Prueba de Impresión
+            </button>
+            <button class="btn btn-secondary" @onclick="CerrarEditor" style="margin-left:auto">
+                Cancelar
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    // ── Módulo JS ─────────────────────────────────────────────────────────────
+    private IJSObjectReference? _jsModule;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            _jsModule = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "/js/impresion.module.js");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_jsModule is not null)
+            await _jsModule.DisposeAsync();
+    }
+
+    // ── Tabs ─────────────────────────────────────────────────────────────────
+    private string _tabActiva = "plantillas";
+    private readonly Dictionary<string, string> _tabs = new()
+    {
+        ["plantillas"] = "📝 Plantillas",
+        ["asignacion"] = "⚙️ Asignación",
+        ["variables"]  = "📖 Variables",
+    };
+
+    // ── Estado general ────────────────────────────────────────────────────────
+    private string _msg   = "";
+    private bool   _error = false;
+    private bool   _guardando = false;
+
+    // ── Datos ─────────────────────────────────────────────────────────────────
+    private List<PlantillaImpresion>   _plantillas = new();
+    private List<TipoDocumentoImpresion> _tiposDoc = new();
+    private List<ConfigImpresionTerminal> _configs  = new();
+
+    // ── Tab Plantillas ────────────────────────────────────────────────────────
+    private string _filtroTipoDoc = "";
+    private int?   _editId        = null;    // Id de la plantilla en edición (null = nueva)
+
+    // ── Editor modal ──────────────────────────────────────────────────────────
+    private bool              _mostrarEditor = false;
+    private PlantillaImpresion _form          = new();
+
+    // ── Tab Asignación ────────────────────────────────────────────────────────
+    private int?   _editCfgId       = null;
+    private int    _cfgPlantillaId  = 0;
+    private bool   _cfgImprimirAuto = false;
+    private byte   _cfgCopias       = 1;
+
+    // Formulario nueva asignación
+    private bool   _nuevaAsignacionVisible = false;
+    private string _nuevaCfg_TipoDoc     = "";
+    private int    _nuevaCfg_PlantillaId  = 0;
+    private string _nuevaCfg_EsGlobal_Str = "global";
+    private int    _nuevaCfg_TerminalId   = 0;
+    private bool   _nuevaCfg_Auto         = false;
+    private byte   _nuevaCfg_Copias       = 1;
+
+    // ── Variables de referencia (estáticas) ───────────────────────────────────
+    private static readonly Dictionary<string, List<(string Nombre, string Desc)>> _variablesReferencia = new()
+    {
+        ["🧾 Empresa"] = new()
+        {
+            ("NombreEmpresa",    "Razón social configurada en datos SRI"),
+            ("RUCEmpresa",       "RUC del emisor"),
+            ("DireccionEmpresa", "Dirección matriz"),
+            ("TelefonoEmpresa",  "Teléfono de contacto"),
+            ("MensajePie",       "Texto libre al pie del documento"),
+        },
+        ["📄 Factura de Venta"] = new()
+        {
+            ("Numero",         "N° de factura (001-001-000000001)"),
+            ("Serie",          "Serie del documento"),
+            ("Fecha",          "Fecha de emisión formateada"),
+            ("ClaveAcceso",    "Clave de acceso SRI (49 dígitos)"),
+            ("NombreCliente",  "Nombre completo del cliente"),
+            ("RUCCliente",     "RUC o cédula del cliente"),
+            ("DireccionCliente","Dirección del cliente"),
+            ("TelefonoCliente","Teléfono del cliente"),
+            ("ItemsTabla",     "Tabla HTML con líneas del documento (auto-generada)"),
+            ("Subtotal",       "Subtotal total (suma de todas las bases)"),
+            ("Subtotal0",      "Subtotal gravado con IVA 0%"),
+            ("SubtotalIVA",    "Subtotal gravado con IVA activo"),
+            ("PorcentajeIVA",  "Porcentaje del IVA activo, ej: 15"),
+            ("IVA",            "Valor del IVA calculado"),
+            ("Total",          "Total a pagar"),
+            ("MetodoPago",     "Forma de pago (Efectivo, Tarjeta, etc.)"),
+            ("Cambio",         "Cambio entregado al cliente"),
+        },
+        ["💰 Cierre de Caja"] = new()
+        {
+            ("NombreTerminal", "Nombre del terminal POS"),
+            ("NombreCajero",   "Nombre del usuario cajero"),
+            ("FechaApertura",  "Fecha y hora de apertura"),
+            ("FechaCierre",    "Fecha y hora de cierre"),
+            ("SaldoInicial",   "Efectivo inicial en caja"),
+            ("SaldoFinal",     "Efectivo contado al cierre"),
+            ("Diferencia",     "Diferencia (SaldoFinal - (Inicial+Ventas)"),
+            ("CantFacturas",   "N° de facturas emitidas"),
+            ("TotalVentas",    "Total vendido en la sesión"),
+            ("TotalEfectivo",  "Ventas cobradas en efectivo"),
+            ("TotalTarjeta",   "Ventas cobradas con tarjeta"),
+            ("TotalOtros",     "Ventas cobradas por otros métodos"),
+        },
+        ["📦 Pedido / Comanda"] = new()
+        {
+            ("Numero",       "Número del pedido"),
+            ("Fecha",        "Fecha del pedido"),
+            ("NombreCliente","Cliente"),
+            ("ItemsTabla",   "Líneas del pedido"),
+            ("Total",        "Total del pedido"),
+            ("Observaciones","Notas del pedido"),
+        },
+    };
+
+    // ── Lifecycle ─────────────────────────────────────────────────────────────
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarTodoAsync();
+    }
+
+    private async Task CargarTodoAsync()
+    {
+        var tPlant  = Repo.GetPlantillasAsync();
+        var tTipos  = Repo.GetTiposDocumentoAsync();
+        var tConfig = Repo.GetConfigsAsync();
+        await Task.WhenAll(tPlant, tTipos, tConfig);
+        _plantillas = tPlant.Result;
+        _tiposDoc   = tTipos.Result;
+        _configs    = tConfig.Result;
+    }
+
+    private async Task CambiarTab(string tab)
+    {
+        _tabActiva = tab;
+        if (tab == "asignacion")
+            _configs = await Repo.GetConfigsAsync();
+    }
+
+    // ── Plantillas: CRUD ──────────────────────────────────────────────────────
+
+    private async Task AbrirFormulario(int? id)
+    {
+        _editId = id;
+        if (id.HasValue)
+        {
+            var pl = await Repo.GetPlantillaAsync(id.Value);
+            _form = pl ?? new PlantillaImpresion();
+        }
+        else
+        {
+            _form = new PlantillaImpresion
+            {
+                TipoImpresora = "POS_80MM",
+                TamanoPapelMm = 80,
+                Activo        = true,
+                IncluirLogo   = false,
+            };
+        }
+        _mostrarEditor = true;
+    }
+
+    private void CerrarEditor()
+    {
+        _mostrarEditor = false;
+        _editId        = null;
+    }
+
+    private void SincronizarTamano()
+    {
+        _form.TamanoPapelMm = _form.TipoImpresora switch
+        {
+            "POS_80MM" => 80,
+            "POS_58MM" => 58,
+            "A4"       => 210,
+            "A5"       => 148,
+            _ => _form.TamanoPapelMm
+        };
+    }
+
+    private async Task GuardarPlantillaAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_form.Nombre) || string.IsNullOrWhiteSpace(_form.TipoDocumento))
+        {
+            _msg = "Nombre y Tipo de Documento son obligatorios.";
+            _error = true;
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_form.ContenidoHtml))
+        {
+            _msg = "El contenido HTML de la plantilla no puede estar vacío.";
+            _error = true;
+            return;
+        }
+
+        _guardando = true;
+        _msg = "";
+        try
+        {
+            var usuario = Session.UsuarioActual?.NombreCompleto ?? "Sistema";
+            if (_editId.HasValue)
+            {
+                _form.Id = _editId.Value;
+                await Repo.UpdatePlantillaAsync(_form, usuario);
+                _msg = $"✓ Plantilla '{_form.Nombre}' actualizada.";
+            }
+            else
+            {
+                await Repo.InsertPlantillaAsync(_form, usuario);
+                _msg = $"✓ Plantilla '{_form.Nombre}' creada.";
+            }
+            _error = false;
+            _plantillas = await Repo.GetPlantillasAsync();
+            CerrarEditor();
+        }
+        catch (Exception ex)
+        {
+            _msg = $"Error: {ex.Message}";
+            _error = true;
+        }
+        _guardando = false;
+    }
+
+    private async Task SetPredeterminadaAsync(int id, string tipoDoc)
+    {
+        try
+        {
+            await Repo.SetPredeterminadaAsync(id, tipoDoc);
+            _plantillas = await Repo.GetPlantillasAsync();
+            _msg = "✓ Plantilla marcada como predeterminada.";
+            _error = false;
+        }
+        catch (Exception ex) { _msg = $"Error: {ex.Message}"; _error = true; }
+    }
+
+    private async Task EliminarAsync(int id)
+    {
+        try
+        {
+            await Repo.DeletePlantillaAsync(id);
+            _plantillas = await Repo.GetPlantillasAsync();
+            _msg = "✓ Plantilla eliminada.";
+            _error = false;
+        }
+        catch (Exception ex) { _msg = $"Error: {ex.Message}"; _error = true; }
+    }
+
+    // ── Vista previa e impresión ──────────────────────────────────────────────
+
+    private async Task VistaPreviaAsync(int plantillaId)
+    {
+        var pl = await Repo.GetPlantillaAsync(plantillaId);
+        if (pl is null) return;
+        await VistaPreviaHtmlAsync(pl.ContenidoHtml);
+    }
+
+    private async Task VistaPreviaHtmlAsync(string html)
+    {
+        var rendered = ImpSvc.RenderDirecto(html, DatosDePrueba());
+        if (_jsModule is not null)
+            await _jsModule.InvokeVoidAsync("vistaPrevia", rendered);
+    }
+
+    private async Task ImprimirPruebaAsync(string html)
+    {
+        var rendered = ImpSvc.RenderDirecto(html, DatosDePrueba());
+        if (_jsModule is not null)
+            await _jsModule.InvokeVoidAsync("imprimirConDialogo", rendered);
+    }
+
+    // ── Asignación ────────────────────────────────────────────────────────────
+
+    private void AbrirEditConfig(ConfigImpresionTerminal cfg)
+    {
+        _editCfgId      = cfg.Id;
+        _cfgPlantillaId = cfg.PlantillaId;
+        _cfgImprimirAuto = cfg.ImprimirAuto;
+        _cfgCopias      = cfg.Copias;
+    }
+
+    private async Task GuardarConfigAsync(ConfigImpresionTerminal cfg)
+    {
+        try
+        {
+            cfg.PlantillaId  = _cfgPlantillaId;
+            cfg.ImprimirAuto = _cfgImprimirAuto;
+            cfg.Copias       = _cfgCopias;
+            await Repo.UpsertConfigAsync(cfg);
+            _configs    = await Repo.GetConfigsAsync();
+            _editCfgId  = null;
+            _msg = "✓ Asignación guardada.";
+            _error = false;
+        }
+        catch (Exception ex) { _msg = $"Error: {ex.Message}"; _error = true; }
+    }
+
+    private void AbrirNuevaAsignacion()
+    {
+        _nuevaCfg_TipoDoc      = "";
+        _nuevaCfg_PlantillaId  = 0;
+        _nuevaCfg_EsGlobal_Str = "global";
+        _nuevaCfg_TerminalId   = 0;
+        _nuevaCfg_Auto         = false;
+        _nuevaCfg_Copias       = 1;
+        _nuevaAsignacionVisible = true;
+    }
+
+    private async Task GuardarNuevaAsignacionAsync()
+    {
+        if (string.IsNullOrEmpty(_nuevaCfg_TipoDoc) || _nuevaCfg_PlantillaId == 0)
+        {
+            _msg = "Selecciona el tipo de documento y la plantilla.";
+            _error = true;
+            return;
+        }
+        try
+        {
+            var cfg = new ConfigImpresionTerminal
+            {
+                TerminalId    = _nuevaCfg_EsGlobal_Str == "global" ? null : _nuevaCfg_TerminalId,
+                TipoDocumento = _nuevaCfg_TipoDoc,
+                PlantillaId   = _nuevaCfg_PlantillaId,
+                ImprimirAuto  = _nuevaCfg_Auto,
+                Copias        = _nuevaCfg_Copias,
+            };
+            await Repo.UpsertConfigAsync(cfg);
+            _configs = await Repo.GetConfigsAsync();
+            _nuevaAsignacionVisible = false;
+            _msg = "✓ Asignación creada.";
+            _error = false;
+        }
+        catch (Exception ex) { _msg = $"Error: {ex.Message}"; _error = true; }
+    }
+
+    private async Task EliminarConfigAsync(int id)
+    {
+        try
+        {
+            await Repo.DeleteConfigAsync(id);
+            _configs = await Repo.GetConfigsAsync();
+            _msg = "✓ Asignación eliminada.";
+            _error = false;
+        }
+        catch (Exception ex) { _msg = $"Error: {ex.Message}"; _error = true; }
+    }
+
+    // ── Datos de prueba para vista previa ─────────────────────────────────────
+
+    private static Dictionary<string, string> DatosDePrueba() => new()
+    {
+        ["NombreEmpresa"]    = "JAPI DISTRIBUCIONES S.A.",
+        ["RUCEmpresa"]       = "1792345678001",
+        ["DireccionEmpresa"] = "Av. Principal 123, Quito",
+        ["TelefonoEmpresa"]  = "02-2345678",
+        ["MensajePie"]       = "Gracias por su preferencia · www.japi.com.ec",
+        ["Numero"]           = "001-001-000000001",
+        ["Serie"]            = "001-001",
+        ["Fecha"]            = DateTime.Now.ToString("dd/MM/yyyy HH:mm"),
+        ["ClaveAcceso"]      = "0104202601179234567800110010010000000011234567818",
+        ["NombreCliente"]    = "CONSUMIDOR FINAL",
+        ["RUCCliente"]       = "9999999999999",
+        ["DireccionCliente"] = "S/N",
+        ["TelefonoCliente"]  = "",
+        ["Subtotal"]         = "8.48",
+        ["Subtotal0"]        = "0.00",
+        ["SubtotalIVA"]      = "8.48",
+        ["PorcentajeIVA"]    = "15",
+        ["IVA"]              = "1.27",
+        ["Total"]            = "9.75",
+        ["MetodoPago"]       = "EFECTIVO",
+        ["Cambio"]           = "0.25",
+        ["ItemsTabla"]       = BuildItemsEjemplo(),
+        // Cierre
+        ["NombreTerminal"]   = "CAJA 1",
+        ["NombreCajero"]     = "Juan Pérez",
+        ["FechaApertura"]    = DateTime.Now.AddHours(-8).ToString("dd/MM/yyyy HH:mm"),
+        ["FechaCierre"]      = DateTime.Now.ToString("dd/MM/yyyy HH:mm"),
+        ["SaldoInicial"]     = "50.00",
+        ["SaldoFinal"]       = "283.75",
+        ["Diferencia"]       = "0.00",
+        ["CantFacturas"]     = "18",
+        ["TotalVentas"]      = "233.75",
+        ["TotalEfectivo"]    = "150.00",
+        ["TotalTarjeta"]     = "83.75",
+        ["TotalOtros"]       = "0.00",
+    };
+
+    private static string BuildItemsEjemplo() =>
+        "<tr><td>Producto Ejemplo A</td><td class=\"td-r\">2</td><td class=\"td-r\">3.50</td><td class=\"td-r\">7.00</td></tr>" +
+        "<tr><td>Producto Ejemplo B</td><td class=\"td-r\">1</td><td class=\"td-r\">1.48</td><td class=\"td-r\">1.48</td></tr>";
+}

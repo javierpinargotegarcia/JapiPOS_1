@@ -1,0 +1,198 @@
+@page "/ventas/configuracion"
+@inject IConfiguration Configuration
+@inject IWebHostEnvironment Env
+
+<PageTitle>Configuración - Ventas</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Configuración de Ventas</div>
+        <div class="page-subtitle">Parámetros y opciones del módulo de ventas</div>
+    </div>
+    <button class="btn btn-primary" @onclick="Guardar">Guardar cambios</button>
+</div>
+
+@if (_guardado)
+{
+    <div class="alert alert-success">Configuración guardada correctamente. Reinicie el servidor para aplicar el nuevo límite de descuento.</div>
+}
+@if (!string.IsNullOrEmpty(_errorGuardado))
+{
+    <div class="alert alert-danger">@_errorGuardado</div>
+}
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+
+    <!-- SECCIÓN: Numeración -->
+    <div class="card">
+        <div class="card-header">
+            <strong>Numeración</strong>
+            <small class="text-muted ms-2">Series y prefijos de documentos</small>
+        </div>
+        <div class="card-body">
+            <div class="form-group">
+                <label>Prefijo Factura</label>
+                <input class="form-control" @bind="_cfg.PrefijoFactura" placeholder="FAC-" />
+                <small class="text-muted">Ej: FAC-00001</small>
+            </div>
+            <div class="form-group">
+                <label>Prefijo Pedido</label>
+                <input class="form-control" @bind="_cfg.PrefijoPedido" placeholder="PED-" />
+                <small class="text-muted">Ej: PED-00001</small>
+            </div>
+            <div class="form-group">
+                <label>Prefijo POS</label>
+                <input class="form-control" @bind="_cfg.PrefijoPOS" placeholder="POS-" />
+                <small class="text-muted">Ej: POS-00001</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- SECCIÓN: Impuestos -->
+    <div class="card">
+        <div class="card-header">
+            <strong>Impuestos</strong>
+        </div>
+        <div class="card-body">
+            <div class="form-group">
+                <label>Porcentaje IVA por defecto (%)</label>
+                <input class="form-control" type="number" min="0" max="100" step="0.01"
+                       @bind="_cfg.PorcentajeIVA" />
+                <small class="text-muted">Se aplica automáticamente en nuevas líneas de venta</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- SECCIÓN: Reglas de venta -->
+    <div class="card">
+        <div class="card-header">
+            <strong>Reglas de Venta</strong>
+        </div>
+        <div class="card-body">
+            <div class="form-group">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="chkSinStock"
+                           @bind="_cfg.PermitirVenderSinStock" />
+                    <label class="form-check-label" for="chkSinStock">
+                        Permitir vender sin stock
+                    </label>
+                </div>
+                <small class="text-muted">Si está desactivado, bloquea la venta cuando no hay existencias.</small>
+            </div>
+            <div class="form-group">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="chkCaja"
+                           @bind="_cfg.RequerirAperturaCajaPOS" />
+                    <label class="form-check-label" for="chkCaja">
+                        Requerir apertura de caja para POS
+                    </label>
+                </div>
+                <small class="text-muted">El POS no funcionará sin sesión de caja activa.</small>
+            </div>
+            <div class="form-group">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="chkCartera"
+                           @bind="_cfg.BloquearClienteCarteraVencida" />
+                    <label class="form-check-label" for="chkCartera">
+                        Bloquear cliente con cartera vencida
+                    </label>
+                </div>
+                <small class="text-muted">Impide facturar a clientes con saldo deudor vencido.</small>
+            </div>
+            <div class="form-group" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+                <label>Descuento máximo por línea (%)</label>
+                <div style="display:flex;align-items:center;gap:10px">
+                    <input class="form-control" type="number" min="0" max="100" step="1"
+                           style="max-width:120px"
+                           @bind="_cfg.DescuentoMaximoPct" />
+                    <span style="color:var(--text-muted);font-size:.85rem">
+                        Si supera este porcentaje, la venta es rechazada automáticamente.
+                    </span>
+                </div>
+                <small class="text-muted">Valor actual en producción: <strong>@_cfg.DescuentoMaximoPct%</strong>. Requiere reinicio del servidor para aplicarse.</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- SECCIÓN: Crédito -->
+    <div class="card">
+        <div class="card-header">
+            <strong>Crédito</strong>
+        </div>
+        <div class="card-body">
+            <div class="form-group">
+                <label>Días de crédito por defecto</label>
+                <input class="form-control" type="number" min="0" max="365"
+                       @bind="_cfg.DiasCredito" />
+                <small class="text-muted">Se aplica al seleccionar pago a crédito</small>
+            </div>
+            <div class="form-group">
+                <label>Límite de crédito por defecto ($)</label>
+                <input class="form-control" type="number" min="0" step="0.01"
+                       @bind="_cfg.LimiteCredito" />
+                <small class="text-muted">Límite predeterminado para clientes nuevos</small>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+@code {
+    private bool   _guardado;
+    private string _errorGuardado = string.Empty;
+
+    private ConfigVentasModel _cfg = new();
+
+    protected override void OnInitialized()
+    {
+        // Leer valor actual de appsettings.json
+        _cfg.DescuentoMaximoPct = Configuration.GetValue<decimal>("VentasConfig:DescuentoMaximoPct", 30m);
+    }
+
+    private void Guardar()
+    {
+        _errorGuardado = string.Empty;
+        try
+        {
+            // Persistir DescuentoMaximoPct en appsettings.json
+            var appSettingsPath = System.IO.Path.Combine(Env.ContentRootPath, "appsettings.json");
+            var json = System.IO.File.ReadAllText(appSettingsPath);
+            var node = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+
+            if (node["VentasConfig"] is null)
+                node["VentasConfig"] = new System.Text.Json.Nodes.JsonObject();
+
+            node["VentasConfig"]!["DescuentoMaximoPct"] = _cfg.DescuentoMaximoPct;
+
+            var opts = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+            System.IO.File.WriteAllText(appSettingsPath, node.ToJsonString(opts));
+
+            _guardado = true;
+        }
+        catch (Exception ex)
+        {
+            _errorGuardado = $"Error al guardar: {ex.Message}";
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(3000);
+            _guardado = false;
+            await InvokeAsync(StateHasChanged);
+        });
+    }
+
+    private class ConfigVentasModel
+    {
+        public string  PrefijoFactura               { get; set; } = "FAC-";
+        public string  PrefijoPedido                { get; set; } = "PED-";
+        public string  PrefijoPOS                   { get; set; } = "POS-";
+        public decimal PorcentajeIVA                { get; set; } = 15;
+        public bool    PermitirVenderSinStock        { get; set; } = false;
+        public bool    RequerirAperturaCajaPOS       { get; set; } = true;
+        public bool    BloquearClienteCarteraVencida { get; set; } = false;
+        public int     DiasCredito                  { get; set; } = 30;
+        public decimal LimiteCredito                { get; set; } = 1000;
+        public decimal DescuentoMaximoPct           { get; set; } = 30;
+    }
+}

@@ -1,0 +1,310 @@
+@page "/seguridad/usuarios"
+@inject UsuarioService UsuarioSvc
+@inject RolService RolSvc
+
+<PageTitle>Usuarios — JAPI POS</PageTitle>
+
+<div class="page-header">
+    <div>
+        <div class="page-title">Usuarios</div>
+        <div class="page-subtitle">Total: @_usuarios.Count usuarios</div>
+    </div>
+    <button class="btn btn-primary" @onclick="Nuevo">+ Nuevo Usuario</button>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert @(_error ? "alert-danger" : "alert-success")">@_msg</div>
+}
+
+<div class="content-grid @(!_panelVisible ? "no-panel" : "")">
+
+    <!-- Tabla principal -->
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Usuario</th>
+                            <th>Nombre</th>
+                            <th>Email</th>
+                            <th>Rol</th>
+                            <th>Último acceso</th>
+                            <th>Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var u in _usuarios)
+                        {
+                            <tr class="@(_seleccionado?.Id == u.Id ? "selected" : "")"
+                                @onclick="() => Seleccionar(u)">
+                                <td><strong>@u.NombreUsuario</strong></td>
+                                <td>@u.NombreCompleto</td>
+                                <td class="text-muted">@u.Email</td>
+                                <td><span class="badge badge-primary">@u.RolNombre</span></td>
+                                <td class="text-muted" style="font-size:12px">
+                                    @(u.UltimoAcceso?.ToString("dd/MM/yyyy HH:mm") ?? "Nunca")
+                                </td>
+                                <td>
+                                    <span class="badge @(u.Activo ? "badge-success" : "badge-danger")">
+                                        @(u.Activo ? "Activo" : "Inactivo")
+                                    </span>
+                                    @if (u.RequiereCambioPassword)
+                                    {
+                                        <span class="badge badge-warning" style="margin-left:4px" title="Debe cambiar contraseña">⚠</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Panel lateral -->
+    @if (_panelVisible)
+    {
+        <div class="side-panel">
+            <div class="card">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(_esNuevo ? "Nuevo Usuario" : "Editar Usuario")</div>
+
+                    @if (_esNuevo)
+                    {
+                        <div class="form-group">
+                            <label class="form-label">Nombre de usuario *</label>
+                            <input class="form-control" @bind="_fUsuario" placeholder="minusculas_sin_espacios" />
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="form-group">
+                            <label class="form-label">Usuario</label>
+                            <input class="form-control" value="@_fUsuario" disabled />
+                        </div>
+                    }
+
+                    <div class="form-group">
+                        <label class="form-label">Nombre Completo *</label>
+                        <input class="form-control" @bind="_fNombre" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Email</label>
+                        <input class="form-control" type="email" @bind="_fEmail" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Rol *</label>
+                        <select class="form-control" @bind="_fRolId">
+                            <option value="0">-- Seleccione --</option>
+                            @foreach (var r in _roles)
+                            {
+                                <option value="@r.Id">@r.Nombre</option>
+                            }
+                        </select>
+                    </div>
+
+                    @if (_esNuevo)
+                    {
+                        <div class="form-group">
+                            <label class="form-label">Contraseña *</label>
+                            <input class="form-control" type="password" @bind="_fPassword" placeholder="Mín. 6 caracteres" />
+                            <small style="color:var(--text-muted)">El usuario deberá cambiarla al iniciar sesión</small>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="form-group">
+                            <label class="form-label">Estado</label>
+                            <select class="form-control"
+                                    value="@(_fActivo ? "1" : "0")"
+                                    @onchange="OnActivoChanged">
+                                <option value="1">Activo</option>
+                                <option value="0">Inactivo</option>
+                            </select>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrEmpty(_msgPanel))
+                    {
+                        <div class="alert-danger">@_msgPanel</div>
+                    }
+
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                        <button class="btn btn-primary" @onclick="Guardar" disabled="@_guardando">💾 Guardar</button>
+                        @if (!_esNuevo)
+                        {
+                            <button class="btn btn-secondary" @onclick="AbrirResetPass">🔑 Reset Pass</button>
+                            @if (_seleccionado?.Id != Session.UsuarioId)
+                            {
+                                <button class="btn btn-danger" @onclick="Eliminar" disabled="@_guardando">🗑 Eliminar</button>
+                            }
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (_guardando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<!-- MODAL: Reset Contraseña -->
+@if (_modalResetPass)
+{
+    <div class="modal-overlay" @onclick="() => _modalResetPass = false">
+        <div class="modal-box" style="max-width:360px" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <span>Restablecer Contraseña — @_seleccionado?.NombreUsuario</span>
+                <button class="modal-close" @onclick="() => _modalResetPass = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label">Nueva contraseña *</label>
+                    <input class="form-control" type="password" @bind="_fNewPass" placeholder="Mín. 6 caracteres" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Confirmar contraseña *</label>
+                    <input class="form-control" type="password" @bind="_fConfirmPass" />
+                </div>
+                @if (!string.IsNullOrEmpty(_msgReset))
+                {
+                    <div class="alert-danger">@_msgReset</div>
+                }
+                <small style="color:var(--text-muted)">El usuario deberá cambiarla al iniciar sesión.</small>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _modalResetPass = false">Cancelar</button>
+                <button class="btn btn-primary" @onclick="ConfirmarResetPass" disabled="@_guardando">Confirmar</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    @inject Pos.Web.Core.SessionContext Session
+
+    private List<Usuario> _usuarios = new();
+    private List<Rol>     _roles    = new();
+    private Usuario?      _seleccionado;
+
+    private bool   _panelVisible, _esNuevo, _guardando;
+    private string _msg = string.Empty, _msgPanel = string.Empty;
+    private bool   _error;
+
+    // Campos del formulario
+    private int    _fId;
+    private string _fUsuario  = string.Empty;
+    private string _fNombre   = string.Empty;
+    private string _fEmail    = string.Empty;
+    private int    _fRolId    = 0;
+    private string _fPassword = string.Empty;
+    private bool   _fActivo   = true;
+
+    // Reset password modal
+    private bool   _modalResetPass;
+    private string _fNewPass     = string.Empty;
+    private string _fConfirmPass = string.Empty;
+    private string _msgReset     = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+        => await Task.WhenAll(Cargar(), CargarRoles());
+
+    private async Task Cargar()
+    {
+        var r = await UsuarioSvc.GetAllAsync();
+        if (r.IsSuccess) _usuarios = r.Data!;
+    }
+
+    private async Task CargarRoles()
+    {
+        var r = await RolSvc.GetAllAsync();
+        if (r.IsSuccess) _roles = r.Data!.Where(x => x.Activo).ToList();
+    }
+
+    private void Seleccionar(Usuario u)
+    {
+        _seleccionado = u; _esNuevo = false; _panelVisible = true;
+        _msgPanel = string.Empty;
+        _fId = u.Id; _fUsuario = u.NombreUsuario; _fNombre = u.NombreCompleto;
+        _fEmail = u.Email; _fRolId = u.RolId; _fActivo = u.Activo;
+    }
+
+    private void Nuevo()
+    {
+        _seleccionado = null; _esNuevo = true; _panelVisible = true;
+        _msgPanel = string.Empty;
+        _fId = 0; _fUsuario = string.Empty; _fNombre = string.Empty;
+        _fEmail = string.Empty; _fRolId = 0; _fPassword = string.Empty; _fActivo = true;
+    }
+
+    private async Task Guardar()
+    {
+        _msgPanel = string.Empty; _guardando = true;
+
+        if (_esNuevo)
+        {
+            var r = await UsuarioSvc.CrearUsuarioAsync(_fUsuario, _fNombre, _fEmail, _fPassword, _fRolId);
+            _guardando = false;
+            if (!r.IsSuccess) { _msgPanel = r.ErrorMessage; return; }
+            _msg = $"Usuario '{_fUsuario}' creado."; _error = false;
+        }
+        else
+        {
+            var r = await UsuarioSvc.ActualizarAsync(_fId, _fNombre, _fEmail, _fRolId, _fActivo);
+            _guardando = false;
+            if (!r.IsSuccess) { _msgPanel = r.ErrorMessage; return; }
+            _msg = "Usuario actualizado."; _error = false;
+        }
+
+        _panelVisible = false;
+        await Cargar();
+    }
+
+    private async Task Eliminar()
+    {
+        _guardando = true;
+        // Soft-delete: desactivar
+        var r = await UsuarioSvc.ActualizarAsync(_fId, _fNombre, _fEmail, _fRolId, activo: false);
+        _guardando = false;
+        if (!r.IsSuccess) { _msgPanel = r.ErrorMessage; return; }
+        _msg = "Usuario desactivado."; _error = false;
+        _panelVisible = false;
+        await Cargar();
+    }
+
+    private void OnActivoChanged(ChangeEventArgs e) => _fActivo = e.Value?.ToString() == "1";
+
+    private void Cancelar() { _panelVisible = false; _seleccionado = null; }
+
+    private void AbrirResetPass()
+    {
+        _fNewPass = string.Empty; _fConfirmPass = string.Empty; _msgReset = string.Empty;
+        _modalResetPass = true;
+    }
+
+    private async Task ConfirmarResetPass()
+    {
+        _msgReset = string.Empty;
+        if (_fNewPass != _fConfirmPass) { _msgReset = "Las contraseñas no coinciden."; return; }
+        if (_fNewPass.Length < 6)       { _msgReset = "Mínimo 6 caracteres."; return; }
+
+        _guardando = true;
+        var r = await UsuarioSvc.ResetPasswordAsync(_fId, _fNewPass);
+        _guardando = false;
+
+        if (r.IsSuccess)
+        {
+            _modalResetPass = false;
+            _msg = $"Contraseña de '{_seleccionado?.NombreUsuario}' restablecida.";
+        }
+        else { _msgReset = r.ErrorMessage; }
+    }
+}

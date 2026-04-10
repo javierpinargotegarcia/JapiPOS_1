@@ -1,0 +1,531 @@
+@page "/inventario/productos"
+@inject ProductoService ProductoService
+@inject CategoriaService CategoriaService
+@inject UnidadMedidaService UnidadMedidaService
+@inject IWebHostEnvironment Env
+@inject IPlanCuentasRepository PlanCuentasRepo
+
+<PageTitle>Productos — JAPI POS</PageTitle>
+
+<!-- HEADER -->
+<div class="page-header">
+    <div>
+        <div class="page-title">Inventario — Productos</div>
+        <div class="page-subtitle">
+            Total: @productos.Count productos
+            @if (stockBajoCount > 0)
+            {
+                <span class="badge badge-danger" style="margin-left:8px">⚠ @stockBajoCount bajo stock</span>
+            }
+        </div>
+    </div>
+    <button class="btn btn-primary" @onclick="NuevoProducto">+ Nuevo Producto</button>
+</div>
+
+<!-- BÚSQUEDA -->
+<div class="search-bar">
+    <input class="form-control" @bind="termino" @bind:event="oninput"
+           placeholder="Buscar por nombre o código…"
+           @onkeydown="OnBuscarKey" />
+    <button class="btn btn-secondary" @onclick="BuscarAsync">🔍</button>
+    <button class="btn btn-secondary" @onclick="CargarAsync">↺</button>
+</div>
+
+<!-- CONTENIDO -->
+<div class="content-grid @(!panelVisible ? "no-panel" : "")">
+
+    <!-- TABLA -->
+    <div class="main-panel">
+        <div class="card" style="padding:0;overflow:hidden">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:52px"></th>
+                            <th>Código</th>
+                            <th>Nombre</th>
+                            <th>Categoría</th>
+                            <th>Costo</th>
+                            <th>Venta</th>
+                            <th>Stock</th>
+                            <th>Margen</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in productos)
+                        {
+                            <tr class="@(productoSeleccionado?.Id == p.Id ? "selected" : "") @(p.StockActual < p.StockMinimo ? "row-zero" : "")"
+                                @onclick="() => Seleccionar(p)"
+                                @ondblclick="() => AbrirVistaRapida(p)">
+                                <td style="padding:6px 8px">
+                                    @{ var imgUrl = GetImageUrl(p.Codigo); }
+                                    @if (imgUrl != null)
+                                    {
+                                        <img src="@imgUrl" style="width:36px;height:36px;object-fit:cover;border-radius:6px;display:block" />
+                                    }
+                                    else
+                                    {
+                                        <div style="width:36px;height:36px;border-radius:6px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:18px">📦</div>
+                                    }
+                                </td>
+                                <td>@p.Codigo</td>
+                                <td>@p.Nombre</td>
+                                <td>@p.CategoriaNombre</td>
+                                <td>@p.PrecioCosto.ToString("C2")</td>
+                                <td>@p.PrecioVenta.ToString("C2")</td>
+                                <td class="@(p.StockActual < p.StockMinimo ? "text-danger fw-bold" : "")">@p.StockActual.ToString("N2")</td>
+                                <td>@p.MargenGanancia%</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- PANEL FORMULARIO -->
+    @if (panelVisible)
+    {
+        <div class="side-panel">
+            <div class="card">
+                <div class="side-panel-inner">
+                    <div class="side-panel-title">@(esNuevo ? "Nuevo Producto" : "Editar Producto")</div>
+
+                    <!-- IMAGEN -->
+                    <div class="form-group">
+                        <label class="form-label">Imagen</label>
+                        <div style="display:flex;align-items:center;gap:12px">
+                            @if (_previewUrl != null)
+                            {
+                                <img src="@_previewUrl" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border)" />
+                            }
+                            else
+                            {
+                                var imgActual = GetImageUrl(fCodigo);
+                                @if (imgActual != null)
+                                {
+                                    <img src="@imgActual" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border)" />
+                                }
+                                else
+                                {
+                                    <div style="width:72px;height:72px;border-radius:8px;border:2px dashed var(--border);display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:28px">🖼</div>
+                                }
+                            }
+                            <div>
+                                <InputFile id="inputImg" OnChange="OnImagenSeleccionada" accept="image/*" style="display:none" />
+                                <label for="inputImg" class="btn btn-secondary btn-sm" style="cursor:pointer;font-size:12px">📷 Cambiar imagen</label>
+                                @if (_imagenNombre != null)
+                                {
+                                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px">@_imagenNombre</div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Código</label>
+                        <input class="form-control" @bind="fCodigo" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Nombre</label>
+                        <input class="form-control" @bind="fNombre" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Descripción</label>
+                        <textarea class="form-control" @bind="fDescripcion"></textarea>
+                    </div>
+
+                    <div class="form-row">
+                        <div>
+                            <label class="form-label">Categoría</label>
+                            <select class="form-control" @bind="fCategoriaId">
+                                @foreach (var c in categorias)
+                                {
+                                    <option value="@c.Id">@c.Nombre</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label">Unidad</label>
+                            <select class="form-control" @bind="fUnidadId">
+                                @foreach (var u in unidades)
+                                {
+                                    <option value="@u.Id">@u.Nombre</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div>
+                            <label class="form-label">Precio Costo</label>
+                            <input class="form-control" type="number" step="0.01" @bind="fPrecioCosto" />
+                        </div>
+                        <div>
+                            <label class="form-label">Precio Venta</label>
+                            <input class="form-control" type="number" step="0.01" @bind="fPrecioVenta" />
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Stock Mínimo</label>
+                        <input class="form-control" type="number" step="0.01" @bind="fStockMinimo" />
+                    </div>
+
+                    <div class="form-check" style="margin-bottom:16px">
+                        <input type="checkbox" id="chkIva" @bind="fAplicaImpuesto" />
+                        <label for="chkIva">Aplica Impuesto (IVA)</label>
+                    </div>
+
+                    <!-- CUENTA CONTABLE -->
+                    <div style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:16px">
+                        <label class="form-label">Cuenta Contable</label>
+                        <select class="form-control" @bind="_fCuentaIdStr">
+                            <option value="">— Sin cuenta vinculada —</option>
+                            @foreach (var c in _cuentas)
+                            {
+                                <option value="@c.Id">@c.Codigo — @c.Nombre</option>
+                            }
+                        </select>
+                        @if (!string.IsNullOrEmpty(_fCuentaIdStr))
+                        {
+                            var sel = _cuentas.FirstOrDefault(c => c.Id.ToString() == _fCuentaIdStr);
+                            @if (sel != null)
+                            {
+                                <div style="font-size:11px;color:var(--text-muted);margin-top:4px">
+                                    Tipo: <strong>@sel.Tipo</strong> &nbsp;·&nbsp; Naturaleza: <strong>@sel.Naturaleza</strong>
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert-danger">@errorMsg</div>
+                    }
+
+                    <div style="display:flex;gap:8px">
+                        <button class="btn btn-primary" @onclick="GuardarAsync" disabled="@cargando">💾 Guardar</button>
+                        @if (!esNuevo)
+                        {
+                            <button class="btn btn-danger" @onclick="EliminarAsync" disabled="@cargando">🗑 Eliminar</button>
+                        }
+                        <button class="btn btn-secondary" @onclick="Cancelar">Cancelar</button>
+                    </div>
+
+                    @if (cargando)
+                    {
+                        <div class="loading-bar"><div class="loading-bar-inner"></div></div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<!-- ═══ MODAL VISTA RÁPIDA (doble clic) ═══ -->
+@if (_vistaRapida != null)
+{
+    <div class="modal-overlay" @onclick="CerrarVistaRapida">
+    <div class="modal-box" style="max-width:620px;padding:0;overflow:hidden" @onclick:stopPropagation="true">
+        <!-- Imagen grande -->
+        <div style="position:relative;background:var(--surface-2,#0D1B2A)">
+            @{ var vImg = GetImageUrl(_vistaRapida.Codigo); }
+            @if (vImg != null)
+            {
+                <img src="@vImg"
+                     style="width:100%;height:260px;object-fit:contain;display:block;padding:16px" />
+            }
+            else
+            {
+                <div style="height:200px;display:flex;align-items:center;justify-content:center;font-size:72px">📦</div>
+            }
+            <button class="modal-close" style="position:absolute;top:12px;right:12px"
+                    @onclick="CerrarVistaRapida">✕</button>
+        </div>
+
+        <!-- Detalle en grid -->
+        <div style="padding:20px">
+            <div style="font-size:18px;font-weight:700;margin-bottom:4px">@_vistaRapida.Nombre</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:16px">@_vistaRapida.Codigo</div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                <div class="vr-card">
+                    <div class="vr-label">Categoría</div>
+                    <div class="vr-value">@_vistaRapida.CategoriaNombre</div>
+                </div>
+                <div class="vr-card">
+                    <div class="vr-label">Unidad de Medida</div>
+                    <div class="vr-value">@_vistaRapida.UnidadMedidaNombre</div>
+                </div>
+                <div class="vr-card">
+                    <div class="vr-label">Precio Costo</div>
+                    <div class="vr-value" style="color:var(--orange)">@_vistaRapida.PrecioCosto.ToString("C2")</div>
+                </div>
+                <div class="vr-card">
+                    <div class="vr-label">Precio Venta</div>
+                    <div class="vr-value" style="color:var(--primary);font-size:20px">@_vistaRapida.PrecioVenta.ToString("C2")</div>
+                </div>
+                <div class="vr-card">
+                    <div class="vr-label">Costo Promedio</div>
+                    <div class="vr-value">@_vistaRapida.CostoPromedio.ToString("C2")</div>
+                </div>
+                <div class="vr-card">
+                    <div class="vr-label">Margen de Ganancia</div>
+                    <div class="vr-value" style="color:var(--primary)">@_vistaRapida.MargenGanancia%</div>
+                </div>
+                <div class="vr-card @(_vistaRapida.StockActual < _vistaRapida.StockMinimo ? "vr-card-danger" : "")">
+                    <div class="vr-label">Stock Actual</div>
+                    <div class="vr-value" style="font-size:22px">@_vistaRapida.StockActual.ToString("N2")</div>
+                </div>
+                <div class="vr-card">
+                    <div class="vr-label">Stock Mínimo</div>
+                    <div class="vr-value">@_vistaRapida.StockMinimo.ToString("N2")</div>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_vistaRapida.Descripcion))
+            {
+                <div style="margin-top:12px;padding:10px 12px;background:var(--surface);border-radius:6px;font-size:13px;color:var(--text-muted)">
+                    @_vistaRapida.Descripcion
+                </div>
+            }
+
+        </div>
+    </div>
+    </div>
+}
+
+@code {
+    // --- Catálogos ---
+    private List<Categoria>    categorias = new();
+    private List<UnidadMedida> unidades   = new();
+
+    // --- Tabla ---
+    private List<Producto> productos           = new();
+    private Producto?      productoSeleccionado;
+    private int            stockBajoCount;
+    private string         termino = "";
+
+    // --- Panel ---
+    private bool   panelVisible;
+    private bool   esNuevo;
+    private bool   cargando;
+    private string errorMsg = "";
+
+    // --- Formulario ---
+    private int     fId;
+    private string  fCodigo       = "";
+    private string  fNombre       = "";
+    private string  fDescripcion  = "";
+    private decimal fPrecioCosto;
+    private decimal fPrecioVenta;
+    private decimal fStockMinimo;
+    private bool    fAplicaImpuesto = true;
+    private int     fCategoriaId;
+    private int     fUnidadId;
+
+    // --- Cuenta contable ---
+    private string _fCuentaIdStr = "";
+    private List<CuentaContable> _cuentas = new();
+
+    // --- Vista rápida (doble clic) ---
+    private Producto? _vistaRapida;
+
+    private void AbrirVistaRapida(Producto p) => _vistaRapida = p;
+    private void CerrarVistaRapida()          => _vistaRapida = null;
+
+
+    // --- Imagen ---
+    private byte[]? _imagenBytes;
+    private string  _imagenExt    = ".jpg";
+    private string? _imagenNombre;
+    private string? _previewUrl;
+    private Dictionary<string, string> _imagenesProducto = new(StringComparer.OrdinalIgnoreCase);
+
+    // ─────────────────────────────────────────────
+    protected override async Task OnInitializedAsync()
+    {
+        var tCat  = CategoriaService.GetAllAsync();
+        var tUnid = UnidadMedidaService.GetAllAsync();
+        await Task.WhenAll(tCat, tUnid);
+
+        if (tCat.Result.IsSuccess)  categorias = tCat.Result.Data!;
+        if (tUnid.Result.IsSuccess) unidades   = tUnid.Result.Data!;
+
+        _cuentas = await PlanCuentasRepo.GetAllAsync(activo: true);
+
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        var r = await ProductoService.GetAllAsync();
+        cargando = false;
+        if (!r.IsSuccess) return;
+        productos      = r.Data!;
+        stockBajoCount = productos.Count(p => p.StockActual < p.StockMinimo);
+        RefrescarMapaImagenes();
+    }
+
+    private async Task BuscarAsync()
+    {
+        if (string.IsNullOrWhiteSpace(termino)) { await CargarAsync(); return; }
+        cargando = true;
+        var r = await ProductoService.SearchAsync(termino);
+        cargando = false;
+        if (r.IsSuccess) productos = r.Data!;
+    }
+
+    private async Task OnBuscarKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await BuscarAsync();
+    }
+
+    // ─────────────────────────────────────────────
+    private void Seleccionar(Producto p)
+    {
+        productoSeleccionado = p;
+        esNuevo = false; panelVisible = true; errorMsg = "";
+        CargarFormulario(p);
+        LimpiarImagen();
+        _fCuentaIdStr = productoSeleccionado?.CuentaContableId?.ToString() ?? "";
+    }
+
+    private void NuevoProducto()
+    {
+        productoSeleccionado = null;
+        esNuevo = true; panelVisible = true; errorMsg = "";
+        fId = 0; fCodigo = ""; fNombre = ""; fDescripcion = "";
+        fPrecioCosto = 0; fPrecioVenta = 0; fStockMinimo = 0;
+        fAplicaImpuesto = true;
+        fCategoriaId = categorias.FirstOrDefault()?.Id ?? 0;
+        fUnidadId    = unidades.FirstOrDefault()?.Id ?? 0;
+        LimpiarImagen();
+        _fCuentaIdStr = "";
+    }
+
+    private void CargarFormulario(Producto p)
+    {
+        fId = p.Id; fCodigo = p.Codigo; fNombre = p.Nombre;
+        fDescripcion = p.Descripcion; fPrecioCosto = p.PrecioCosto;
+        fPrecioVenta = p.PrecioVenta; fStockMinimo = p.StockMinimo;
+        fAplicaImpuesto = p.AplicaImpuesto; fCategoriaId = p.CategoriaId;
+        fUnidadId = p.UnidadMedidaId;
+    }
+
+    // ─────────────────────────────────────────────
+    private async Task GuardarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var p = new Producto
+        {
+            Id = fId, Codigo = fCodigo.Trim(), Nombre = fNombre.Trim(),
+            Descripcion = fDescripcion, CategoriaId = fCategoriaId,
+            UnidadMedidaId = fUnidadId, PrecioCosto = fPrecioCosto,
+            PrecioVenta = fPrecioVenta, StockMinimo = fStockMinimo,
+            AplicaImpuesto = fAplicaImpuesto, PorcentajeImpuesto = 15m, Activo = true,
+            CuentaContableId = string.IsNullOrEmpty(_fCuentaIdStr) ? null : int.Parse(_fCuentaIdStr)
+        };
+
+        if (esNuevo)
+        {
+            var rc = await ProductoService.CrearAsync(p);
+            cargando = false;
+            if (!rc.IsSuccess) { errorMsg = rc.ErrorMessage ?? "Error al guardar."; return; }
+        }
+        else
+        {
+            var ru = await ProductoService.ActualizarAsync(p);
+            cargando = false;
+            if (!ru.IsSuccess) { errorMsg = ru.ErrorMessage ?? "Error al guardar."; return; }
+        }
+
+        // Guardar imagen si se seleccionó una
+        await GuardarImagenAsync(fCodigo.Trim());
+
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private async Task EliminarAsync()
+    {
+        errorMsg = ""; cargando = true;
+        var r = await ProductoService.EliminarAsync(fId);
+        cargando = false;
+        if (!r.IsSuccess) { errorMsg = r.ErrorMessage ?? "Error al eliminar."; return; }
+        panelVisible = false;
+        await CargarAsync();
+    }
+
+    private void Cancelar()
+    {
+        panelVisible = false;
+        productoSeleccionado = null;
+        LimpiarImagen();
+    }
+
+    // ─────────────────────────────────────────────
+    // IMAGEN
+    // ─────────────────────────────────────────────
+    private async Task OnImagenSeleccionada(InputFileChangeEventArgs e)
+    {
+        var archivo = e.File;
+        _imagenExt    = Path.GetExtension(archivo.Name).ToLowerInvariant();
+        _imagenNombre = archivo.Name;
+
+        using var ms = new MemoryStream();
+        await archivo.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024).CopyToAsync(ms);
+        _imagenBytes = ms.ToArray();
+
+        var mime = _imagenExt switch
+        {
+            ".png"  => "image/png",
+            ".webp" => "image/webp",
+            ".gif"  => "image/gif",
+            _       => "image/jpeg"
+        };
+        _previewUrl = $"data:{mime};base64,{Convert.ToBase64String(_imagenBytes)}";
+    }
+
+    private async Task GuardarImagenAsync(string codigo)
+    {
+        if (_imagenBytes == null || string.IsNullOrWhiteSpace(codigo)) return;
+
+        var carpeta = Path.Combine(Env.WebRootPath, "images", "productos", "productos_img");
+        Directory.CreateDirectory(carpeta);
+
+        // Eliminar imagen anterior del mismo código (cualquier extensión)
+        foreach (var viejo in Directory.GetFiles(carpeta, $"{codigo}.*"))
+            File.Delete(viejo);
+
+        var destino = Path.Combine(carpeta, $"{codigo}{_imagenExt}");
+        await File.WriteAllBytesAsync(destino, _imagenBytes);
+    }
+
+    private void LimpiarImagen()
+    {
+        _imagenBytes  = null;
+        _imagenNombre = null;
+        _previewUrl   = null;
+        _imagenExt    = ".jpg";
+    }
+
+    // Construye el mapa código → URL relativa escaneando la carpeta una vez
+    private void RefrescarMapaImagenes()
+    {
+        _imagenesProducto.Clear();
+        var carpeta = Path.Combine(Env.WebRootPath, "images", "productos", "productos_img");
+        if (!Directory.Exists(carpeta)) return;
+        foreach (var file in Directory.GetFiles(carpeta))
+        {
+            var codigo = Path.GetFileNameWithoutExtension(file);
+            _imagenesProducto[codigo] = $"/images/productos/productos_img/{Path.GetFileName(file)}";
+        }
+    }
+
+    private string? GetImageUrl(string? codigo) =>
+        !string.IsNullOrEmpty(codigo) && _imagenesProducto.TryGetValue(codigo, out var url)
+            ? url : null;
+}

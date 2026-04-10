@@ -1,0 +1,250 @@
+@using Microsoft.JSInterop
+@inherits LayoutComponentBase
+@implements IAsyncDisposable
+@inject SessionContext Session
+@inject SessionStorageService SessionStorage
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject ISesionActivaRepository SesionRepo
+@inject AuditoriaService Auditoria
+
+@if (!_layoutReady)
+{
+    <div class="card" style="margin:24px;padding:24px;text-align:center;color:var(--text-muted)">Cargando sesión...</div>
+}
+else if (!Session.IsAuthenticated)
+{
+    <div style="display:none">@RedirectToLogin()</div>
+}
+else
+{
+    <!-- S.5: captura cualquier interacción del usuario para resetear el timer -->
+    <div class="shell" @onmousemove="ResetTimer" @onkeydown="ResetTimer" @onclick="ResetTimer">
+        <NavMenu />
+        <main class="main-content">
+            <div class="page-body">
+                @Body
+            </div>
+        </main>
+    </div>
+
+    <!-- S.5: Modal de aviso de expiración próxima -->
+    @if (_mostrarAvisoExpiracion)
+    {
+        <div style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;
+                    display:flex;align-items:center;justify-content:center">
+            <div class="card" style="max-width:420px;width:100%;padding:28px;text-align:center">
+                <div style="font-size:40px;margin-bottom:12px">⏳</div>
+                <div style="font-size:18px;font-weight:700;margin-bottom:8px">Sesión por expirar</div>
+                <div style="color:var(--text-muted);margin-bottom:20px">
+                    Tu sesión expirará en <strong>@_segundosRestantes</strong> segundos por inactividad.
+                </div>
+                <button class="btn btn-primary" style="width:100%" @onclick="ContinuarSesion">
+                    Continuar trabajando
+                </button>
+                <button class="btn btn-secondary" style="width:100%;margin-top:8px" @onclick="CerrarSesionManual">
+                    Cerrar sesión ahora
+                </button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private bool _layoutReady;
+    private bool _watchRegistrado;
+    private DotNetObjectReference<MainLayout>? _dotNetRef;
+
+    // S.5 — timer de inactividad
+    private Timer?   _timerInactividad;
+    private DateTime _ultimaActividad = DateTime.UtcNow;
+    private bool     _mostrarAvisoExpiracion;
+    private int      _segundosRestantes;
+    private Timer?   _timerCuentaRegresiva;
+
+    protected override void OnInitialized()
+    {
+        _layoutReady = Session.IsAuthenticated;
+        if (Session.IsAuthenticated)
+            IniciarTimerInactividad();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !Session.IsAuthenticated)
+        {
+            var restaurada = await SessionStorage.RestaurarAsync(Session);
+            _layoutReady = true;
+
+            if (restaurada)
+            {
+                IniciarTimerInactividad();
+                StateHasChanged();
+                return;
+            }
+
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        if (!_layoutReady)
+        {
+            _layoutReady = true;
+            StateHasChanged();
+            return;
+        }
+
+        if (Session.IsAuthenticated && !_watchRegistrado)
+        {
+            try
+            {
+                _dotNetRef = DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("sessionStore.watchLogout", _dotNetRef);
+                _watchRegistrado = true;
+            }
+            catch (JSException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    // ─── Timer de inactividad ────────────────────────────────────────────────
+
+    private void IniciarTimerInactividad()
+    {
+        _ultimaActividad = DateTime.UtcNow;
+        // Revisar cada 30 segundos si el usuario lleva demasiado tiempo inactivo
+        _timerInactividad = new Timer(VerificarInactividad, null,
+            TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private void ResetTimer()
+    {
+        _ultimaActividad = DateTime.UtcNow;
+
+        // Si el modal de aviso estaba abierto y el usuario interactuó → cerrarlo
+        if (_mostrarAvisoExpiracion)
+            ContinuarSesion();
+    }
+
+    private void VerificarInactividad(object? _)
+    {
+        if (!Session.IsAuthenticated) return;
+
+        var inactividadTotal = Session.TiempoInactividadMin;
+        var avisoMin         = Session.MinutosAvisoExpiracion;
+        var segundosInactivo = (DateTime.UtcNow - _ultimaActividad).TotalSeconds;
+        var segundosLimite   = inactividadTotal * 60;
+        var segundosAviso    = (inactividadTotal - avisoMin) * 60;
+
+        if (segundosInactivo >= segundosLimite)
+        {
+            // Expiró sin respuesta al aviso
+            InvokeAsync(ExpirarSesion);
+        }
+        else if (segundosInactivo >= segundosAviso && !_mostrarAvisoExpiracion)
+        {
+            // Mostrar aviso
+            _segundosRestantes = (int)(segundosLimite - segundosInactivo);
+            _mostrarAvisoExpiracion = true;
+
+            // Cuenta regresiva visual, cada segundo
+            _timerCuentaRegresiva = new Timer(_ =>
+            {
+                _segundosRestantes = Math.Max(0, (int)(segundosLimite - (DateTime.UtcNow - _ultimaActividad).TotalSeconds));
+                InvokeAsync(StateHasChanged);
+            }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ContinuarSesion()
+    {
+        _timerCuentaRegresiva?.Dispose();
+        _timerCuentaRegresiva = null;
+        _mostrarAvisoExpiracion = false;
+        _ultimaActividad = DateTime.UtcNow;
+
+        // Heartbeat en DB
+        if (Session.SessionId != Guid.Empty)
+            _ = SesionRepo.ActualizarActividad(Session.SessionId);
+
+        StateHasChanged();
+    }
+
+    private async Task ExpirarSesion()
+    {
+        if (Session.SessionId != Guid.Empty)
+            await SesionRepo.CerrarAsync(Session.SessionId, "TIMEOUT");
+
+        if (Session.IsAuthenticated)
+        {
+            Auditoria.Registrar(
+                usuarioId:    Session.UsuarioId,
+                nombreUsuario: Session.UsuarioActual!.NombreUsuario,
+                modulo:       AuditoriaModulos.Seguridad,
+                tipoAccion:   "TIMEOUT",
+                descripcion:  "Sesión expirada por inactividad");
+        }
+
+        Session.CerrarSesion();
+        await SessionStorage.LimpiarAsync();
+        Nav.NavigateTo("/login?motivo=timeout");
+    }
+
+    private async Task CerrarSesionManual()
+    {
+        _timerCuentaRegresiva?.Dispose();
+        _mostrarAvisoExpiracion = false;
+        await CerrarSesionAsync();
+    }
+
+    // ─── Cierre de sesión estándar ───────────────────────────────────────────
+
+    private async Task CerrarSesionAsync()
+    {
+        if (Session.SessionId != Guid.Empty)
+            await SesionRepo.CerrarAsync(Session.SessionId, "LOGOUT");
+
+        if (Session.IsAuthenticated)
+        {
+            Auditoria.Registrar(
+                usuarioId:    Session.UsuarioId,
+                nombreUsuario: Session.UsuarioActual!.NombreUsuario,
+                modulo:       AuditoriaModulos.Seguridad,
+                tipoAccion:   AuditoriaTipos.Logout,
+                descripcion:  "Cierre de sesión manual");
+        }
+
+        Session.CerrarSesion();
+        await SessionStorage.LimpiarAsync();
+        Nav.NavigateTo("/login");
+    }
+
+    [JSInvokable]
+    public Task OnRemoteLogout()
+    {
+        Session.CerrarSesion();
+        Nav.NavigateTo("/login", true);
+        return Task.CompletedTask;
+    }
+
+    private string RedirectToLogin()
+    {
+        Nav.NavigateTo("/login");
+        return string.Empty;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _timerInactividad?.Dispose();
+        _timerCuentaRegresiva?.Dispose();
+
+        if (_watchRegistrado && _dotNetRef != null)
+        {
+            try { await JS.InvokeVoidAsync("sessionStore.unwatchLogout", _dotNetRef); }
+            catch { }
+        }
+        _dotNetRef?.Dispose();
+    }
+}
